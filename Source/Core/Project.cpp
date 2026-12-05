@@ -500,7 +500,13 @@ juce::ValueTree SharedProject::toValueTree() const
 // Brings a slot saved by an older version to what its knobs mean now. Version 2 is 1.0-1.7, 3 is 1.8.
 static void migrateSlot (FxSlot& s, int fromVersion)
 {
-    juce::ignoreUnused (s, fromVersion);
+    if (fromVersion >= 3) return;
+    if (s.type == FxType::Delay)
+    {
+        s.p[delayp::sync] = 1.f;        // 1.0-1.7 delays always followed the tempo
+        s.p[delayp::noise] = 0.3f;      // the tape hiss they had
+        s.p[delayp::drop] = 0.f;
+    }
 }
 
 bool SharedProject::fromValueTree (const juce::ValueTree& t)

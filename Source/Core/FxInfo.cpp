@@ -14,13 +14,16 @@ std::vector<FxModeInfo> delayModes()
     const std::array<FxParamInfo, kFxParams> p {{
         { "Time", 0.64f, U::division },
         { "Feedback", 0.45f, U::percent, 0.f, 95.f },
-        { "Low Pass", 0.8f, U::hz, 200.f, 20000.f },
-        { "High Pass", 0.15f, U::hz, 20.f, 4000.f },
+        { "High Cut", 0.8f, U::hz, 200.f, 20000.f },
+        { "Low Cut", 0.15f, U::hz, 20.f, 4000.f },
         { "Flutter", 0.1f, U::percent },
         { "Duck", 0.0f, U::percent },
-        off,
+        { "Sync", 1.0f, U::toggle },
         { "Mix", 0.3f, U::percent } }};
-    return { { "Digital", p }, { "Tape", p }, { "Ping Pong", p }, { "Ambient", p } };
+    auto tape = p;
+    tape[delayp::noise] = { "Noise", 0.3f, U::percent };   // 0.3: the hiss every tape delay had before 1.8
+    tape[delayp::drop] = { "Drop", 0.0f, U::percent };
+    return { { "Digital", p }, { "Tape", tape }, { "Ping Pong", p }, { "Ambient", p } };
 }
 
 std::vector<FxModeInfo> reverbModes()
@@ -189,9 +192,8 @@ const FxModeInfo& fxInfo (FxType t, int mode)
     return m[(size_t) juce::jlimit (0, (int) m.size() - 1, mode)];
 }
 
-juce::String fxValueText (FxType t, int mode, int param, float v)
+static juce::String valueText (const FxParamInfo& i, float v)
 {
-    const auto& i = fxInfo (t, mode).params[(size_t) juce::jlimit (0, kFxParams - 1, param)];
     if (i.name == nullptr) return {};
     v = juce::jlimit (0.f, 1.f, v);
     const float lin = i.lo + (i.hi - i.lo) * v;
@@ -212,9 +214,31 @@ juce::String fxValueText (FxType t, int mode, int param, float v)
         case FxUnit::ratio:    return juce::String (lin, 1) + ":1";
         case FxUnit::toggle:   return v >= 0.5f ? "On" : "Off";
         case FxUnit::bits:     return juce::String (juce::roundToInt (lin)) + " bit";
+        case FxUnit::msExpo:
+        {
+            const float ms = i.lo * std::pow (i.hi / i.lo, v);
+            return juce::String (ms, ms < 10.f ? 1 : 0) + " ms";
+        }
         case FxUnit::none:     break;
     }
     return juce::String (v, 2);
+}
+
+juce::String fxValueText (FxType t, int mode, int param, float v)
+{
+    return valueText (fxInfo (t, mode).params[(size_t) juce::jlimit (0, kFxParams - 1, param)], v);
+}
+
+const FxParamInfo& fxParam (const FxSlot& s, int index)
+{
+    static const FxParamInfo freeTime { "Time", 0.64f, U::msExpo, 10.f, 2000.f };
+    if (s.type == FxType::Delay && index == delayp::time && s.p[delayp::sync] < 0.5f) return freeTime;
+    return fxInfo (s.type, s.mode).params[(size_t) juce::jlimit (0, kFxParams - 1, index)];
+}
+
+juce::String fxValueText (const FxSlot& s, int param, float v)
+{
+    return valueText (fxParam (s, param), v);
 }
 
 FxSlot defaultSlot (FxType type, int mode, bool onSendBus)

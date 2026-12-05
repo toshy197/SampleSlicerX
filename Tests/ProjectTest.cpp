@@ -640,13 +640,13 @@ static void testTwelveKnobs()
     juce::ValueTree old ("PROJECT");
     juce::ValueTree chain ("CHAIN");
     chain.setProperty ("index", 0, nullptr);
-    chain.setProperty ("s0", "1,0,1,0.64,0.45,0.8,0.15,0.1,0,0,0.3", nullptr);
+    chain.setProperty ("s0", "5,0,1,0.64,0.45,0.8,0.15,0.1,0,0,0.3", nullptr);   // Filter: no 1.8 migration
     old.appendChild (chain, nullptr);
     SharedProject a;
     CHECK (a.fromValueTree (old), "state 1.7: loads");
     const auto& s = a.project.chains[0].slots[0];
     const float want[] { 0.64f, 0.45f, 0.8f, 0.15f, 0.1f, 0.f, 0.f, 0.3f };
-    bool same = s.type == FxType::Delay && s.on;
+    bool same = s.type == FxType::Filter && s.on;
     for (int k = 0; k < 8; ++k) same = same && std::abs (s.p[(size_t) k] - want[k]) < 1.0e-6f;
     bool defaults = true;
     for (int k = 8; k < kFxParams; ++k)
@@ -689,6 +689,29 @@ static void testTwelveKnobs()
            "state: a point's bend round trips; x:y loads with bend 0");
 
     CHECK ((int) b.toValueTree().getProperty ("version") == 3, "state: the state says version 3");
+}
+
+// A 1.7 project (state version 2) brought to what the 1.8 knobs mean.
+static const FxSlot& loadOldSlot (SharedProject& sp, const char* values, const char* points = "")
+{
+    juce::ValueTree old ("PROJECT");
+    old.setProperty ("version", 2, nullptr);
+    juce::ValueTree chain ("CHAIN");
+    chain.setProperty ("index", 0, nullptr);
+    chain.setProperty ("s0", values, nullptr);
+    chain.setProperty ("pts0", points, nullptr);
+    old.appendChild (chain, nullptr);
+    sp.fromValueTree (old);
+    return sp.project.chains[0].slots[0];
+}
+
+static void testMigration()
+{
+    SharedProject a;
+    const auto& d = loadOldSlot (a, "1,1,1,0.64,0.45,0.8,0.15,0.1,0.2,0,0.3");
+    CHECK (d.p[delayp::sync] == 1.f && std::abs (d.p[delayp::noise] - 0.3f) < 1.0e-6f && d.p[delayp::drop] == 0.f
+               && d.p[delayp::time] == 0.64f && d.p[delayp::duck] == 0.2f && d.p[delayp::mix] == 0.3f,
+           "migration: a 1.7 delay loads with Sync on, Noise 30 %, Drop 0");
 }
 
 // A save re-uses the encoded audio of loops that have not changed since the last one.
@@ -756,6 +779,7 @@ int main()
     testState();
     testStateEdges();
     testTwelveKnobs();
+    testMigration();
     testStateCache();
     testUndoAudioLimit();
     return testResult();

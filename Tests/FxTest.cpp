@@ -582,6 +582,90 @@ static void testSlotsIndependent()
     }
 }
 
+// Delay, 1.8: free time in ms, tape Noise and Drop.
+static float delayTimeValue (float ms) { return std::log (ms / 10.f) / std::log (200.f); }   // 10-2000 ms, exponential
+
+static void runFrom (FxProcessor& fx, const FxSlot& slot, Buffer& b, int from)
+{
+    fx.reset();
+    for (int pos = from; pos < b.getNumSamples(); pos += 512)
+    {
+        const int n = juce::jmin (512, b.getNumSamples() - pos);
+        FxContext ctx;
+        ctx.bpm = 120.0;
+        ctx.position = pos;
+        counting = true;
+        fx.process (slot, b.getWritePointer (0, pos), b.getWritePointer (1, pos), n, ctx);
+        counting = false;
+    }
+}
+
+static void testDelay()
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    FxProcessor fx;
+    fx.prepare (kTestSr, irs);
+
+    auto slot = defaultSlot (FxType::Delay, 0);
+    slot.p[delayp::sync] = 0.f;
+    slot.p[delayp::time] = delayTimeValue (250.f);
+    slot.p[delayp::feedback] = 0.f;
+    slot.p[delayp::flutter] = 0.f;
+    slot.p[kMixParam] = 1.f;
+    Buffer impulse (2, (int) kTestSr);
+    impulse.clear();
+    impulse.setSample (0, 0, 1.f);
+    impulse.setSample (1, 0, 1.f);
+    runFrom (fx, slot, impulse, 0);
+    int peak = 0;
+    for (int i = 0; i < impulse.getNumSamples(); ++i)
+        if (std::abs (impulse.getSample (0, i)) > std::abs (impulse.getSample (0, peak))) peak = i;
+    CHECK (std::abs (peak - (int) std::lround (0.25 * kTestSr)) <= 1 && fxValueText (slot, delayp::time, slot.p[0]) == "250 ms",
+           "delay: Sync off, an echo at the set ms");
+
+    auto tape = slot;
+    tape.mode = 1;
+    auto hissAt = [&] (float noise)
+    {
+        auto s = tape;
+        s.p[delayp::noise] = noise;
+        auto b = burst ((int) (1.5 * kTestSr));
+        runFrom (fx, s, b, 0);
+        return b.getMagnitude ((int) (0.8 * kTestSr), (int) (0.4 * kTestSr));
+    };
+    CHECK (hissAt (0.f) == 0.f && hissAt (0.3f) > 0.f, "tape: Noise 0 gives no hiss");
+
+    // a steady tone in, so the echoes are steady and a dip shows
+    const int total = (int) (6 * kTestSr), late = (int) (2 * kTestSr) + 77, compareFrom = (int) (3 * kTestSr);
+    Buffer tone (2, total);
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < total; ++i)
+            tone.setSample (c, i, 0.3f * (float) std::sin (kTwoPi * 330.0 * i / kTestSr));
+    auto render = [&] (float drop, int from)
+    {
+        auto s = tape;
+        s.p[delayp::noise] = 0.f;
+        s.p[delayp::drop] = drop;
+        auto b = tone;
+        runFrom (fx, s, b, from);
+        return b;
+    };
+    const auto steady = render (0.f, 0), worn = render (1.f, 0), again = render (1.f, 0), fromLate = render (1.f, late);
+    float worstLap = 0.f;
+    for (int c = 0; c < 2; ++c)
+        for (int i = compareFrom; i < total; ++i)
+            worstLap = juce::jmax (worstLap, std::abs (worn.getSample (c, i) - fromLate.getSample (c, i)));
+    float deepest = 0.f;   // dB under the steady echoes, over 30 ms windows
+    const int win = (int) (0.03 * kTestSr);
+    for (int at = (int) (0.5 * kTestSr); at + win < total; at += win / 3)
+        deepest = juce::jmax (deepest, juce::Decibels::gainToDecibels (steady.getRMSLevel (0, at, win))
+                                           - juce::Decibels::gainToDecibels (worn.getRMSLevel (0, at, win), -100.f));
+    std::printf ("tape Drop: deepest dip %.1f dB, later lap differs by %g\n", deepest, worstLap);
+    CHECK (difference (worn, again) == 0.f && worstLap < 1.0e-5f && deepest >= 12.f,
+           "tape: Drop dips the echoes and repeats");
+}
+
 // Free modes read their knob in Hz; Sync modes as a note value.
 static void testFreeKnobLabels()
 {
@@ -605,6 +689,7 @@ int main()
     testGrainsFollowPosition();
     testSlotsIndependent();
     testFreeKnobLabels();
+    testDelay();
     testIdleCost();
     CHECK (allocations == 0, "no C++ allocations while processing");
     return testResult();

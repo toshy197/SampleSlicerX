@@ -11,7 +11,8 @@ constexpr int kFxTypes = 9;          // including None
 constexpr int kMixParam = 7;         // every effect keeps dry / wet in the last knob
 constexpr int kMaxShapePoints = 32;
 
-enum class FxUnit { none, percent, bipolar, hz, ms, seconds, db, semis, division, ratio, toggle, bits };
+enum class FxUnit { none, percent, bipolar, hz, ms, seconds, db, semis, division, ratio, toggle, bits,
+                    msExpo };   // msExpo: milliseconds, exponential between lo and hi
 
 struct FxParamInfo
 {
@@ -31,6 +32,13 @@ const char* fxName (FxType);
 int fxModeCount (FxType);
 const FxModeInfo& fxInfo (FxType, int mode);
 juce::String fxValueText (FxType, int mode, int param, float value);
+
+// Knob indices by name (1.8). Old indices keep their meaning; names ending in _ are no longer used.
+namespace delayp { enum { time, feedback, highCut, lowCut, flutter, duck, sync, mix, noise, drop }; }
+
+// A knob as the slot shows it now: some knobs change with another (Delay's Time follows Sync).
+const FxParamInfo& fxParam (const FxSlot&, int index);
+juce::String fxValueText (const FxSlot&, int param, float value);
 
 // A slot with the default knobs. On a send bus delay and reverb start fully wet.
 FxSlot defaultSlot (FxType, int mode = 0, bool onSendBus = false);

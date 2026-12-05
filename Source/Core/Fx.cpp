@@ -192,6 +192,10 @@ struct FxProcessor::State
     // delay
     double delaySamples = -1.0, lfo = 0.0;
     float lp[2] {}, hp[2] {}, duckEnv = 0.f, noiseEnv = 0.f;
+    struct Dip { int64_t start = 0, end = 0; float floor = 1.f; };
+    static constexpr int kDropLook = 5;                       // a dip lasts at most 4 grid steps past its own
+    Dip dips[kDropLook];
+    int64_t dropStep = -1;
 
     // reverb
     float shimmer[2] {};
@@ -238,6 +242,7 @@ struct FxProcessor::State
         delaySamples = -1.0;
         lfo = 0.0;
         lp[0] = lp[1] = hp[0] = hp[1] = duckEnv = noiseEnv = 0.f;
+        dropStep = -1;
         shimmer[0] = shimmer[1] = 0.f;
         for (auto& f : fdl) std::fill (f.begin(), f.end(), 0.f);
         std::fill (&inBlock[0][0], &inBlock[0][0] + sizeof (inBlock) / sizeof (float), 0.f);
@@ -268,24 +273,61 @@ struct FxProcessor::State
         out = dry * juce::jmin (1.f, 2.f - 2.f * mix) + wet * juce::jmin (1.f, 2.f * mix);
     }
 
+    // Tape Drop: on a 50 ms grid of the song position a dip may start (the amount sets how often);
+    // it lasts 30-200 ms and goes 9-18 dB down, with 5 ms ramps. A function of the position only.
+    float dropGain (int64_t pos, float amount) noexcept
+    {
+        const int64_t grid = juce::jmax ((int64_t) 1, (int64_t) (0.05 * sr));
+        const int64_t step = pos / grid;
+        if (step != dropStep)
+        {
+            dropStep = step;
+            for (int k = 0; k < kDropLook; ++k)
+            {
+                const int64_t w = step - k;
+                auto& d = dips[k];
+                d.floor = 1.f;
+                d.start = d.end = 0;
+                if (w < 0 || hashUnit (w, seed, 0, 12) >= amount * 0.3f) continue;
+                d.start = w * grid + (int64_t) (hashUnit (w, seed, 0, 13) * (float) grid);
+                d.end = d.start + (int64_t) ((0.03 + 0.17 * hashUnit (w, seed, 0, 14)) * sr);
+                d.floor = dbGain (-9.f - 9.f * hashUnit (w, seed, 0, 15));
+            }
+        }
+        const double ramp = 0.005 * sr;
+        float g = 1.f;
+        for (const auto& d : dips)
+            if (d.floor < 1.f && pos >= d.start && pos < d.end)
+            {
+                const float in = (float) juce::jmin (1.0, (double) juce::jmin (pos - d.start, d.end - pos) / ramp);
+                g = juce::jmin (g, 1.f - (1.f - d.floor) * in);
+            }
+        return g;
+    }
+
     void delay (const FxSlot& s, float* l, float* r, int n, const FxContext& ctx)
     {
         const bool tape = mode == 1, pingPong = mode == 2, ambient = mode == 3;
-        const double target = juce::jlimit (16.0, (double) ring.size - 64.0,
-                                            divisionBeats (s.p[0]) * 60.0 / ctx.bpm * sr);
+        const double time = s.p[delayp::sync] >= 0.5f ? divisionBeats (s.p[delayp::time]) * 60.0 / ctx.bpm * sr
+                                                      : expo (s.p[delayp::time], 10.f, 2000.f) * 0.001 * sr;
+        const double target = juce::jlimit (16.0, (double) ring.size - 64.0, time);
         if (delaySamples < 0.0) delaySamples = target;
         const float glide = smoothCoef (tape ? 0.15 : 0.03, sr);
         const float fb = lin (s.p[1], 0.f, 0.95f);
         const float lpCo = lowpassCoef (expo (s.p[2], 200.f, 20000.f) * (tape ? 0.6f : 1.f), sr);
         const float hpCo = lowpassCoef (expo (s.p[3], 20.f, 4000.f), sr);
         const double depth = (s.p[4] * 0.004 + (tape ? 0.0004 : 0.0)) * sr;
-        const float duck = s.p[5], mix = s.p[kMixParam];
+        const float duck = s.p[delayp::duck], mix = s.p[kMixParam];
+        const float hissLevel = tape ? 0.02f * s.p[delayp::noise] : 0.f;   // 0.3 is the 0.006 of 1.0-1.7
+        const float drop = tape ? s.p[delayp::drop] : 0.f;
         const float envAtt = smoothCoef (0.002, sr), envRel = smoothCoef (0.25, sr);
+        const double lfoRate = (tape ? 5.3 : 0.9) / sr;
+        lfo = std::fmod ((double) ctx.position * lfoRate, 1.0);   // by song position, so a bounce matches
 
         for (int i = 0; i < n; ++i)
         {
             delaySamples += glide * (target - delaySamples);
-            lfo += (tape ? 5.3 : 0.9) / sr;
+            lfo += lfoRate;
             lfo -= std::floor (lfo);
             const double wobble = depth * (1.0 + std::sin (kTwoPi * lfo));
 
@@ -320,11 +362,17 @@ struct FxProcessor::State
             {
                 const float w = std::abs (wet[0]) + std::abs (wet[1]);
                 noiseEnv += (w > noiseEnv ? envAtt : envRel) * (w - noiseEnv);
-                if (noiseEnv > 1.0e-4f)
+                if (noiseEnv > 1.0e-4f && hissLevel > 0.f)
                 {
-                    const float hiss = (hashUnit (ctx.position + i, seed, 0, 11) - 0.5f) * 0.006f * juce::jmin (1.f, noiseEnv * 5.f);
+                    const float hiss = (hashUnit (ctx.position + i, seed, 0, 11) - 0.5f) * hissLevel * juce::jmin (1.f, noiseEnv * 5.f);
                     wet[0] += hiss;
                     wet[1] += hiss;
+                }
+                if (drop > 0.f)
+                {
+                    const float g = dropGain (ctx.position + i, drop);
+                    wet[0] *= g;
+                    wet[1] *= g;
                 }
             }
 
