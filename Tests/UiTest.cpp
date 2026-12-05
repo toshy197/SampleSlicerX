@@ -1360,6 +1360,77 @@ int main (int argc, char** argv)
             editor->setTheme ("Original");
             card.chooseType (FxType::None);
         }
+
+        // 1.8: the shaper's editor. Editing a preset's point makes Custom from it; the Curve knob bends the
+        // selected point's segment; the playhead follows the audio thread, and only while it can be seen
+        {
+            auto& card = *fx.slots[0];
+            auto now = [&view] () -> const cs::FxSlot& { return view.chains[2].slots[0]; };
+            auto same = [] (const std::vector<ShapePoint>& a, const std::vector<ShapePoint>& b)
+            {
+                if (a.size() != b.size()) return false;
+                for (size_t i = 0; i < a.size(); ++i)
+                    if (std::abs (a[i].x - b[i].x) > 1e-6f || std::abs (a[i].y - b[i].y) > 1e-6f || std::abs (a[i].curve - b[i].curve) > 1e-6f) return false;
+                return true;
+            };
+            const int custom = fxModeCount (FxType::Shaper) - 1;
+            card.chooseType (FxType::Shaper);   // Pump
+            auto& ed = card.curve;
+            CHECK (ed.getBounds() == card.graphArea(), "the shaper's editor fills the graph box");
+            CHECK (ed.selected < 0 && ! card.bend.isEnabled() && card.bend.name == "Select a point" && card.bend.isVisible(),
+                   "no point selected: the Curve knob is dimmed and asks for one");
+            const auto before = now().points;
+            const auto pump = shaperPreset (0);
+            const auto from = ed.toScreen (pump[2]);
+            drag (ed, from, from + juce::Point<float> (0.f, 6.f));
+            CHECK (now().mode == custom && now().points.size() == pump.size() && same ({ pump[0], pump[1] }, { now().points[0], now().points[1] })
+                       && now().points[2].y < pump[2].y - 0.05f && std::abs (now().points[2].x - pump[2].x) < 1e-6f,
+                   "dragging a Pump point makes Custom: Pump's points with the move");
+            CHECK (card.modeName.label == "Custom", "and the header says Custom");
+            click (root.undo);
+            CHECK (now().mode == 0 && same (now().points, before), "one undo brings back Pump and the old Custom points");
+
+            card.chooseMode (custom);
+            click (ed, ed.toScreen ({ 0.5f, 0.4f }));
+            CHECK (now().points.size() == before.size() + 1 && ed.selected == 1 && card.bend.isEnabled() && card.bend.name == "Curve",
+                   "a new point is selected and the Curve knob wakes");
+            const float midX = 0.5f * (now().points[1].x + now().points[2].x);
+            const float straight = shapeAt (now().points, midX);
+            auto& bend = card.bend;
+            drag (bend, { 30.f, 15.f }, { 30.f, -25.f });
+            CHECK (now().points[1].curve > 0.1f && shapeAt (now().points, midX) < straight - 0.02f,
+                   "the Curve knob bends the segment after the selected point");
+            doubleClick (bend, { 30.f, 15.f });
+            CHECK (now().points[1].curve == 0.f, "double-click straightens it");
+            doubleClick (ed, ed.toScreen (now().points[1]));
+            CHECK (now().points.size() == before.size() && ed.selected < 0 && ! bend.isEnabled(),
+                   "double-click removes the selected point; the knob is dimmed again");
+
+            // the playhead
+            float phase = 0.25f;
+            ed.readPhase = [&phase] { return phase; };
+            editor->setAnimations (true);
+            root.tick();
+            CHECK (std::abs (ed.playheadX() - ed.toScreen ({ 0.25f, 0.f }).x) < 0.5f, "the playhead is where the shaper plays");
+            const int asked = ed.repaintsAsked;
+            auto ticks = [&] { for (int i = 0; i < 30; ++i) { phase = std::fmod (phase + 0.031f, 1.f); root.tick(); } };
+            editor->setAnimations (false);
+            ticks();
+            CHECK (ed.repaintsAsked == asked, "Animations off: 30 ticks repaint the shaper 0 times");
+            editor->setAnimations (true);
+            click (root.tabs[0]);
+            ticks();
+            CHECK (ed.repaintsAsked == asked, "on the Sequence tab: 0 times");
+            click (root.tabs[2]);
+            ticks();
+            CHECK (ed.repaintsAsked >= asked + 30, "Animations on, Effects showing: a moving phase repaints it");
+            const int moving = ed.repaintsAsked;
+            root.tick();
+            root.tick();
+            CHECK (ed.repaintsAsked == moving, "a phase that did not move repaints nothing");
+            ed.readPhase = nullptr;
+            card.chooseType (FxType::None);
+        }
         fx.slots[0]->chooseType (FxType::Dynamics);
         fx.slots[1]->chooseType (FxType::Filter);
         fx.slots[2]->chooseType (FxType::Shaper);

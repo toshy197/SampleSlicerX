@@ -6,17 +6,24 @@
 
 namespace ui
 {
-// Drawn volume curve of the shaper. Click adds a point, drag moves it, double-click removes it.
+// The shaper's volume curve on the card's graph box (1.8). Click adds a point, drag moves it, double-click
+// removes it; a click on a point selects it for the Curve knob. Editing a preset's points copies the preset
+// into Custom and switches the mode, in one undo step. With Animations on, a line shows where the shape plays.
 struct CurveEditor : juce::Component
 {
     Context& ctx;
     int chain = 0, slot = 0, dragging = -1;
+    int selected = -1;                     // the point whose segment the Curve knob bends; -1: none
+    std::function<void()> onSelect;        // the card follows the selection
+    std::function<float()> readPhase;      // for tests; otherwise the processor's display
+    float shownPhase = -1.f;               // the phase drawn; -1: none
+    int repaintsAsked = 0;                 // repaints the timer asked for (the UI test counts them)
 
     explicit CurveEditor (Context& c) : ctx (c) {}
 
+    static int customMode()      { return cs::fxModeCount (cs::FxType::Shaper) - 1; }
     const cs::FxSlot& fx() const { return ctx.view.chains[(size_t) chain].slots[(size_t) slot]; }
-    bool editable() const        { return fx().mode == cs::fxModeCount (cs::FxType::Shaper) - 1; }
-    const std::vector<cs::ShapePoint>& points() const { return editable() ? fx().points : cs::shaperPreset (fx().mode); }
+    const std::vector<cs::ShapePoint>& points() const { return fx().mode == customMode() ? fx().points : cs::shaperPreset (fx().mode); }
 
     juce::Point<float> toScreen (cs::ShapePoint p) const
     {
@@ -33,51 +40,91 @@ struct CurveEditor : juce::Component
             if (toScreen (points()[(size_t) i]).getDistanceFrom (p) < 7.f) return i;
         return -1;
     }
-    void write (const std::function<void (std::vector<cs::ShapePoint>&)>& fn, bool gesture)
+    float playheadX() const { return shownPhase >= 0.f ? toScreen ({ shownPhase, 0.f }).x : -1.f; }
+
+    // Changes the points; a preset becomes Custom first, in the same step.
+    void editPoints (const std::function<void (std::vector<cs::ShapePoint>&)>& fn, bool gesture)
     {
-        auto change = [this, &fn] (cs::Project& p)
+        const int c = chain, sl = slot, custom = customMode();
+        auto change = [c, sl, custom, &fn] (cs::Project& p)
         {
-            auto& pts = p.chains[(size_t) chain].slots[(size_t) slot].points;
-            fn (pts);
-            std::stable_sort (pts.begin(), pts.end(), [] (const cs::ShapePoint& a, const cs::ShapePoint& b) { return a.x < b.x; });
+            auto& s = p.chains[(size_t) c].slots[(size_t) sl];
+            if (s.mode != custom)
+            {
+                s.points = cs::shaperPreset (s.mode);
+                s.mode = custom;
+            }
+            fn (s.points);
+            std::stable_sort (s.points.begin(), s.points.end(), [] (const cs::ShapePoint& a, const cs::ShapePoint& b) { return a.x < b.x; });
         };
         if (gesture) ctx.gestureEdit (change);
         else ctx.edit (change);
         repaint();
     }
+    void select (int i)
+    {
+        selected = i;
+        repaint();
+        if (onSelect) onSelect();
+    }
+
+    // The editor's timer: repaint only when the phase moved, and only where it can be seen.
+    void tick()
+    {
+        if (! ui::animations) return;
+        // this and every parent below the window (the host shows the window; its timer stops when it closes)
+        for (const juce::Component* c = this; c->getParentComponent() != nullptr; c = c->getParentComponent())
+            if (! c->isVisible()) return;
+        const float phase = readPhase ? readPhase() : ctx.proc.fxDisplay (chain, slot).phase.load (std::memory_order_relaxed);
+        if (std::abs (phase - shownPhase) < 1.0e-4f) return;
+        shownPhase = phase;
+        ++repaintsAsked;
+        repaint();
+    }
 
     void paint (juce::Graphics& g) override
     {
-        // as the design: a dark field with a 4 x 3 grid, the curve, pink points
         const auto r = getLocalBounds().toFloat();
-        rbox (g, r, col::lane, col::line, 3.f);
-        g.setColour (col::grid);
+        rbox (g, r, col::field, col::line, 3.f);
+        g.setColour (col::faint.withAlpha (0.5f));
         for (int i = 1; i < 4; ++i) g.fillRect (r.getX() + r.getWidth() * (float) i / 4.f, r.getY() + 1.f, 1.f, r.getHeight() - 2.f);
         for (int i = 1; i < 3; ++i) g.fillRect (r.getX() + 1.f, r.getY() + r.getHeight() * (float) i / 3.f, r.getWidth() - 2.f, 1.f);
         const auto& pts = points();
         if (pts.empty()) return;
         juce::Path path;
-        path.startNewSubPath (toScreen ({ 0.f, pts.front().y }));
-        for (auto& p : pts) path.lineTo (toScreen (p));
-        path.lineTo (toScreen ({ 1.f, pts.back().y }));
+        const float w = (float) getWidth() - 6.f;
+        for (float x = 0.f; x <= w; x += 1.f)
+        {
+            const auto p = toScreen ({ x / w, cs::shapeAt (pts, x / w) });
+            if (x == 0.f) path.startNewSubPath (p); else path.lineTo (p);
+        }
         g.setColour (col::accent);
         g.strokePath (path, juce::PathStrokeType (1.5f));
-        g.setColour (col::warn);
-        for (auto& p : pts)
-            g.fillEllipse (juce::Rectangle<float> (editable() ? 5.f : 4.f, editable() ? 5.f : 4.f).withCentre (toScreen (p)));
+        for (int i = 0; i < (int) pts.size(); ++i)
+        {
+            const auto box = juce::Rectangle<float> (6.f, 6.f).withCentre (toScreen (pts[(size_t) i]));
+            g.setColour (col::warn);
+            if (i == selected) g.fillEllipse (box);
+            else g.drawEllipse (box.reduced (0.5f), 1.2f);
+        }
+        if (ui::animations && shownPhase >= 0.f)
+        {
+            g.setColour (col::text.withAlpha (0.7f));
+            g.fillRect (playheadX() - 0.5f, r.getY() + 2.f, 1.f, r.getHeight() - 4.f);
+        }
     }
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        dragging = -1;
-        if (! editable()) return;
         ctx.beginGesture();
         dragging = pointAt (e.position);
-        if (dragging < 0 && e.getNumberOfClicks() == 1 && (int) points().size() < cs::kMaxShapePoints)
+        if (dragging >= 0) { select (dragging); return; }
+        if (e.getNumberOfClicks() == 1 && (int) points().size() < cs::kMaxShapePoints)
         {
             const auto p = fromScreen (e.position);
-            write ([p] (std::vector<cs::ShapePoint>& pts) { pts.push_back (p); }, true);
+            editPoints ([p] (std::vector<cs::ShapePoint>& pts) { pts.push_back (p); }, true);
             dragging = pointAt (e.position);
+            select (dragging);
         }
     }
     void mouseDrag (const juce::MouseEvent& e) override
@@ -85,16 +132,17 @@ struct CurveEditor : juce::Component
         if (dragging < 0 || dragging >= (int) points().size()) return;
         auto p = fromScreen (e.position);
         const int i = dragging;
-        const float lo = i > 0 ? points()[(size_t) i - 1].x : 0.f;
-        const float hi = i + 1 < (int) points().size() ? points()[(size_t) i + 1].x : 1.f;
-        p.x = juce::jlimit (lo, hi, p.x);
-        write ([i, p] (std::vector<cs::ShapePoint>& pts) { pts[(size_t) i] = p; }, true);
+        const auto& pts = points();
+        p.x = juce::jlimit (i > 0 ? pts[(size_t) i - 1].x : 0.f, i + 1 < (int) pts.size() ? pts[(size_t) i + 1].x : 1.f, p.x);
+        p.curve = pts[(size_t) i].curve;
+        editPoints ([i, p] (std::vector<cs::ShapePoint>& v) { v[(size_t) i] = p; }, true);
     }
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
         const int i = pointAt (e.position);
-        if (editable() && i >= 0 && points().size() > 2)
-            write ([i] (std::vector<cs::ShapePoint>& pts) { pts.erase (pts.begin() + i); }, false);
+        if (i < 0 || points().size() <= 2) return;
+        editPoints ([i] (std::vector<cs::ShapePoint>& v) { v.erase (v.begin() + i); }, false);
+        select (-1);
     }
 };
 
@@ -402,6 +450,7 @@ struct FxSlotView : juce::Component
     std::array<Btn, cs::kFxTypes - 1> picks;      // every effect but None
     std::array<Drag, cs::kFxParams> knobs;
     CurveEditor curve;
+    Drag bend;          // the shaper's Curve knob: the bend of the selected point's segment
     RangeGraph range;
     DistortionGraph shape;
     ImpulseList impulses;
@@ -498,6 +547,29 @@ struct FxSlotView : juce::Component
         }
         for (auto* b : { &power, &title, &modePrev, &modeName, &modeNext, &button, &close })
             addChildComponent (b);
+        bend.style = Drag::Style::ring;
+        bend.def = 0.5f;
+        bend.get = [this]
+        {
+            const auto& pts = curve.points();
+            const int i = curve.selected;
+            return i >= 0 && i < (int) pts.size() ? pts[(size_t) i].curve * 0.5f + 0.5f : 0.5f;
+        };
+        bend.show = [] (float v)
+        {
+            const int c = juce::roundToInt ((v * 2.f - 1.f) * 100.f);
+            return (c > 0 ? "+" : "") + juce::String (c) + "%";
+        };
+        bend.begin = [this] { ctx.beginGesture(); };
+        bend.set = [this] (float v, const juce::ModifierKeys&)
+        {
+            const int i = curve.selected;
+            if (i >= 0)
+                curve.editPoints ([i, v] (std::vector<cs::ShapePoint>& pts) { if (i < (int) pts.size()) pts[(size_t) i].curve = v * 2.f - 1.f; }, true);
+        };
+        bend.setTooltip ("The bend of the segment after the selected point");
+        curve.onSelect = [this] { updateBend(); };
+        addChildComponent (bend);
         addChildComponent (curve);
         addChildComponent (range);
         addChildComponent (shape);
@@ -524,6 +596,7 @@ struct FxSlotView : juce::Component
         picking = false;
         const bool wet = chain < 2;
         editSlot ([t, wet] (cs::FxSlot& s) { s = cs::defaultSlot (t, 0, wet); });
+        curve.selected = -1;
         refresh();
     }
     // A knob both modes name keeps its value; the others take the new mode's defaults, so a knob the
@@ -547,6 +620,7 @@ struct FxSlotView : juce::Component
             }
             s.mode = to;
         });
+        curve.selected = -1;
         refresh();
     }
     void stepMode (int step)
@@ -616,8 +690,9 @@ struct FxSlotView : juce::Component
         // rings: one row of up to five under the sliders; six or more (the effects without a graph yet)
         // split in two rows, the first in the graph's box
         const int n = (int) rings.size();
+        const bool shaper = f.type == cs::FxType::Shaper;
         const int perRow = n >= 6 ? (n + 1) / 2 : n;
-        const int cell = 252 / juce::jmax (4, perRow);
+        const int cell = 252 / juce::jmax (shaper ? 3 : 4, perRow + (shaper ? 1 : 0));   // the shaper's Curve knob needs 84 px for "Select a point"
         for (int j = 0; j < n; ++j)
         {
             setUp (rings[(size_t) j], Drag::Style::ring);
@@ -640,8 +715,12 @@ struct FxSlotView : juce::Component
         }
         curve.chain = chain;
         curve.slot = slot;
-        curve.setVisible (f.type == cs::FxType::Shaper);
+        curve.setVisible (shaper);
+        if (curve.selected >= (int) curve.points().size()) curve.selected = -1;
         curve.repaint();
+        bend.setVisible (has && shaper);
+        bend.setBounds (13 + cell * n, 106, cell, 47);
+        updateBend();
         for (SlotGraph* graph : { (SlotGraph*) &range, (SlotGraph*) &shape, (SlotGraph*) &impulses })
         {
             graph->chain = chain;
@@ -664,6 +743,14 @@ struct FxSlotView : juce::Component
         for (auto* graph : { (juce::Component*) &range, (juce::Component*) &shape, (juce::Component*) &impulses }) graph->repaint();
         for (auto* b : { &power, &title, &modePrev, &modeName, &modeNext, &button, &close }) b->repaint();
         repaint();
+    }
+
+    void updateBend()
+    {
+        const bool on = curve.selected >= 0;
+        bend.name = on ? "Curve" : "Select a point";
+        bend.setEnabled (on);   // a disabled ring draws itself dimmed
+        bend.repaint();
     }
 
     // The header from both ends: power and name at the left, × and the button at the right, the mode centred
@@ -773,6 +860,13 @@ struct EffectsView : juce::Component, juce::DragAndDropTarget
             slots[(size_t) i] = std::make_unique<FxSlotView> (ctx, chain, i);
             addAndMakeVisible (*slots[(size_t) i]);
         }
+    }
+
+    // the shapers' playheads (Animations on, this tab showing)
+    void tick()
+    {
+        for (auto& s : slots)
+            if (s->curve.isVisible()) s->curve.tick();
     }
 
     void refresh()

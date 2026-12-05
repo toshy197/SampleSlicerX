@@ -712,21 +712,24 @@ struct Drag : juce::Component, juce::SettableTooltipClient
         {
             const juce::Point<float> c ((float) getWidth() * 0.5f, 16.f);
             constexpr float a0 = -2.36f, a1 = 2.36f, radius = 13.f;
-            g.setColour (col::well);
+            // disabled: dimmed in its own colours (a component alpha would paint through a layer)
+            const float k = isEnabled() ? 1.f : 0.45f;
+            g.setColour (col::well.withMultipliedAlpha (k));
             g.fillEllipse (juce::Rectangle<float> (2.f * radius, 2.f * radius).withCentre (c));
             juce::Path track, arc;
             track.addCentredArc (c.x, c.y, radius, radius, 0.f, a0, a1, true);
             arc.addCentredArc (c.x, c.y, radius, radius, 0.f, a0, a0 + (a1 - a0) * v, true);
             const juce::PathStrokeType stroke (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
-            g.setColour (over || held ? col::knobEdge.brighter (0.3f) : col::knobEdge);
+            g.setColour ((over || held ? col::knobEdge.brighter (0.3f) : col::knobEdge).withMultipliedAlpha (k));
             g.strokePath (track, stroke);
-            g.setColour (col::accent);
+            g.setColour (col::accent.withMultipliedAlpha (k));
             g.strokePath (arc, stroke);
             const float angle = a0 + (a1 - a0) * v;
-            g.setColour (col::text);
+            g.setColour (col::text.withMultipliedAlpha (k));
             g.drawLine (c.x + std::sin (angle) * 4.f, c.y - std::cos (angle) * 4.f,
                         c.x + std::sin (angle) * (radius - 4.f), c.y - std::cos (angle) * (radius - 4.f), 1.5f);
-            drawLabel (g, shownText(), { 0, 33, getWidth(), 13 }, over || held ? col::text : col::soft, 9.f, juce::Justification::centred);
+            drawLabel (g, shownText(), { 0, 33, getWidth(), 13 }, (over || held ? col::text : col::soft).withMultipliedAlpha (isEnabled() ? 1.f : 0.7f),
+                       9.f, juce::Justification::centred);
             return;
         }
         if (style == Style::strip)

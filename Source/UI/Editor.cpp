@@ -220,6 +220,7 @@ void Root::tick()
     if (loopPanel.isVisible()) loopPanel.tick();
     if (keyboard.isVisible()) keyboard.tick();
     if (macros.isVisible()) macros.tick();
+    if (effects.isVisible()) effects.tick();
 }
 
 void Backdrop::paintHalftone (juce::Graphics& g, const Theme& theme, juce::Rectangle<float> area)
