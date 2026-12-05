@@ -97,23 +97,60 @@ struct ThemeChip : Btn
 
 struct SettingsPanel : Popover
 {
+    enum class Tab { display, theme, about };
+    static inline Tab lastTab = Tab::display;   // the panel opens on the tab last used in this session
     static constexpr float kSizes[] { 0.5f, 0.75f, 1.f, 1.25f, 1.5f, 1.75f, 2.f, 2.5f, 3.f };
-    static constexpr int kThemesTop = 172;   // the first row of themes
+    static constexpr int kTabsTop = 44, kContentTop = 84;
+    static constexpr int kThemesTop = kContentTop;   // the first row of themes
+    std::array<Btn, 3> tabs;
+    Tab tab = lastTab;
     std::array<Btn, 9> sizes;   // one per entry of kSizes
+    Toggle animate;
     juce::OwnedArray<ThemeChip> themeChips;   // one per entry of themes()
     std::function<float()> scale;
     std::function<void (float)> setScale;
     std::function<juce::String()> theme;
     std::function<void (const juce::String&)> chooseTheme;
+    std::function<void (bool)> setAnimations;
 
-    // the panel's height for every theme in two columns, and the version line under them
-    static int preferredHeight() { return kThemesTop + 34 * (((int) themes().size() + 1) / 2) + 10 + 24; }
+    // One height for every tab: the Theme tab's, every theme in two columns.
+    static int preferredHeight() { return kThemesTop + 34 * (((int) themes().size() + 1) / 2) + 12; }
+
+    static juce::StringArray aboutLines()
+    {
+        return { versionText(), "Pixelify Sans: titles", "Departure Mono: text", "Inter: tooltips",
+                 "All under the SIL Open Font License 1.1" };
+    }
+    static int aboutLineTop (int line) { return kContentTop + 50 + 22 * (line - 1); }   // the credits under "Fonts"
+    // the lowest line the current tab draws
+    int contentBottom() const
+    {
+        switch (tab)
+        {
+            case Tab::display: return kContentTop + 140;
+            case Tab::theme:   return themeChips.isEmpty() ? kContentTop : themeChips.getLast()->getBottom();
+            case Tab::about:   return aboutLineTop (aboutLines().size() - 1) + 16;
+        }
+        return kContentTop;
+    }
 
     SettingsPanel (std::function<float()> current, std::function<void (float)> apply,
                    std::function<juce::String()> currentTheme, std::function<void (const juce::String&)> applyTheme)
         : Popover ("Settings", false), scale (std::move (current)), setScale (std::move (apply)),
           theme (std::move (currentTheme)), chooseTheme (std::move (applyTheme))
     {
+        const char* names[] { "Display", "Theme", "About" };
+        for (size_t i = 0; i < tabs.size(); ++i)
+        {
+            auto& b = tabs[i];
+            const auto t = (Tab) i;
+            b.label = names[i];
+            b.look = Btn::Look::chip;
+            b.text (10.5f, col::soft);
+            b.isOn = [this, t] { return tab == t; };
+            b.onClick = [this, t] { show (t); };
+            addAndMakeVisible (b);
+        }
         for (size_t i = 0; i < sizes.size(); ++i)
         {
             auto& b = sizes[i];
@@ -123,8 +160,12 @@ struct SettingsPanel : Popover
             b.text (10.5f, col::soft);
             b.isOn = [this, s] { return scale && std::abs (scale() - s) < 0.01f; };
             b.onClick = [this, s] { if (setScale) setScale (s); for (auto& o : sizes) o.repaint(); };
-            addAndMakeVisible (b);
+            addChildComponent (b);
         }
+        animate.setTooltip ("Animations: the moving displays in Effects. Off saves a little CPU.");
+        animate.isOn = [] { return animations; };
+        animate.onClick = [this] { if (setAnimations) setAnimations (! animations); animate.repaint(); };
+        addChildComponent (animate);
         for (const auto& t : themes())
         {
             auto* b = themeChips.add (new ThemeChip());
@@ -134,25 +175,49 @@ struct SettingsPanel : Popover
             b->setTooltip ("Colour theme: " + name);
             b->isOn = [this, name] { return theme && theme().equalsIgnoreCase (name); };
             b->onClick = [this, name] { if (chooseTheme) chooseTheme (name); };
-            addAndMakeVisible (b);
+            addChildComponent (b);
         }
+        show (tab);
+    }
+    void show (Tab t)
+    {
+        tab = lastTab = t;
+        for (auto& b : sizes) b.setVisible (t == Tab::display);
+        animate.setVisible (t == Tab::display);
+        for (auto* b : themeChips) b->setVisible (t == Tab::theme);
+        for (auto& b : tabs) b.repaint();
+        repaint();
     }
     void paint (juce::Graphics& g) override
     {
         Popover::paint (g);
-        drawLabel (g, "Interface size", { 16, 48, 200, 16 }, col::dim, 10.f);
-        g.setColour (col::divider);
-        g.fillRect (16, 140, getWidth() - 32, 1);
-        drawLabel (g, "Theme", { 16, 148, 200, 16 }, col::dim, 10.f);
-        g.setColour (col::divider);
-        g.fillRect (16, getHeight() - 34, getWidth() - 32, 1);
-        drawLabel (g, versionText(), { 16, getHeight() - 26, 200, 14 }, col::dim, 9.5f);
+        const int w = getWidth() - 32;
+        if (tab == Tab::display)
+        {
+            drawLabel (g, "Interface size", { 16, kContentTop, 200, 16 }, col::dim, 10.f);
+            g.setColour (col::divider);
+            g.fillRect (16, kContentTop + 92, w, 1);
+            drawLabel (g, "Animations", { 16, kContentTop + 104, 200, 18 }, col::soft, 10.5f);
+            drawLabel (g, "Displays in Effects", { 16, kContentTop + 124, 240, 16 }, col::dim, 9.5f);
+        }
+        else if (tab == Tab::about)
+        {
+            const auto lines = aboutLines();
+            drawLabel (g, lines[0], { 16, kContentTop, w, 18 }, col::text, 11.f);
+            drawLabel (g, "Fonts", { 16, kContentTop + 30, w, 14 }, col::dim, 9.5f);
+            for (int i = 1; i < lines.size(); ++i)
+                drawLabel (g, lines[i], { 16, aboutLineTop (i), w, 16 }, col::soft, 10.f);
+        }
     }
     void resized() override
     {
         placeClose (14.f, 18, 16);
+        const int tw = (getWidth() - 32 - 16) / 3;
+        for (size_t i = 0; i < tabs.size(); ++i)
+            tabs[i].setBounds (16 + (tw + 8) * (int) i, kTabsTop, tw, 26);
         for (size_t i = 0; i < sizes.size(); ++i)
-            sizes[i].setBounds (16 + 66 * (int) (i % 5), 72 + 34 * (int) (i / 5), 60, 26);
+            sizes[i].setBounds (16 + 66 * (int) (i % 5), kContentTop + 22 + 34 * (int) (i / 5), 60, 26);
+        animate.setBounds (getWidth() - 16 - 34, kContentTop + 104, 34, 18);
         const int w = (getWidth() - 32 - 8) / 2;
         for (int i = 0; i < themeChips.size(); ++i)
             themeChips[i]->setBounds (16 + (w + 8) * (i % 2), kThemesTop + 34 * (i / 2), w, 28);

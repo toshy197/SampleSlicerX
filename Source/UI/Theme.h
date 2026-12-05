@@ -335,6 +335,9 @@ inline void drawPixelText (juce::Graphics& g, const juce::String& s, juce::Point
 }
 
 // The UI test turns this on: every text that does not fit the box it is drawn in is listed.
+// Live displays in Effects (Settings > Display > Animations); saved with the window's settings.
+inline bool animations = true;
+
 inline bool recordOverflow = false;
 inline juce::StringArray overflowed;
 

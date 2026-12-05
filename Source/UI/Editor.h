@@ -149,6 +149,7 @@ struct Root : juce::Component, juce::DragAndDropContainer, juce::FileDragAndDrop
     std::function<void (float)> setScale;
     std::function<juce::String()> theme;
     std::function<void (const juce::String&)> setTheme;
+    std::function<void (bool)> setAnimations;
 
     int panelTop() const { return ctx.selectedLoop < 0 ? kPanelTop : kTallPanelTop; }
 
@@ -191,6 +192,9 @@ public:
     void setScale (float s);
     void setTheme (const juce::String& name);   // every open window of the plugin takes it
     static inline bool rememberSettings = true;
+    static inline juce::File testSettings;   // the tests' settings file; empty: the user's
+    void setAnimations (bool on);
+    static std::unique_ptr<juce::PropertiesFile> openSettings();
     static juce::PropertiesFile::Options settingsFile();   // %APPDATA%\Chopcorn\Chopcorn.settings
 
     ui::LookAndFeel look;

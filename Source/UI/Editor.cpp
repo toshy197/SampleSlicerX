@@ -122,7 +122,9 @@ void Root::openScales()
 
 void Root::openSettings()
 {
-    showOverlay (std::make_unique<SettingsPanel> (scale, setScale, theme, setTheme), { 16, 54, 360, SettingsPanel::preferredHeight() }, false);
+    auto panel = std::make_unique<SettingsPanel> (scale, setScale, theme, setTheme);
+    panel->setAnimations = setAnimations;
+    showOverlay (std::move (panel), { 16, 54, 360, SettingsPanel::preferredHeight() }, false);
 }
 
 void Root::togglePlay()
@@ -382,9 +384,10 @@ ChopShopEditor::ChopShopEditor (ChopShopProcessor& p) : AudioProcessorEditor (p)
     float s = 1.f;
     if (rememberSettings)
     {
-        juce::PropertiesFile settings (settingsFile());
-        s = juce::jlimit (0.5f, 3.f, (float) settings.getDoubleValue ("scale", 1.0));
-        ui::setTheme (settings.getValue ("theme", ui::kDefaultTheme));
+        auto settings = openSettings();
+        s = juce::jlimit (0.5f, 3.f, (float) settings->getDoubleValue ("scale", 1.0));
+        ui::setTheme (settings->getValue ("theme", ui::kDefaultTheme));
+        ui::animations = settings->getBoolValue ("animations", true);
     }
     look.apply();
     setLookAndFeel (&look);
@@ -399,6 +402,7 @@ ChopShopEditor::ChopShopEditor (ChopShopProcessor& p) : AudioProcessorEditor (p)
     root->setScale = [this] (float v) { setScale (v); };
     root->theme = [] { return ui::activeTheme.name; };
     root->setTheme = [this] (const juce::String& name) { setTheme (name); };
+    root->setAnimations = [this] (bool on) { setAnimations (on); };
 
     // Space plays and stops from the plugin window. The editor takes the keyboard focus when clicked.
     setWantsKeyboardFocus (true);
@@ -420,9 +424,9 @@ void ChopShopEditor::setScale (float s)
     s = juce::jlimit (0.5f, 3.f, s);
     setSize (juce::roundToInt (ui::kWidth * s), juce::roundToInt (ui::kHeight * s));
     if (! rememberSettings) return;
-    juce::PropertiesFile settings (settingsFile());
-    settings.setValue ("scale", (double) s);
-    settings.saveIfNeeded();
+    auto settings = openSettings();
+    settings->setValue ("scale", (double) s);
+    settings->saveIfNeeded();
 }
 
 void ChopShopEditor::setTheme (const juce::String& name)
@@ -430,9 +434,25 @@ void ChopShopEditor::setTheme (const juce::String& name)
     ui::setTheme (name);
     for (auto* e : openEditors) e->restyle();
     if (! rememberSettings) return;
-    juce::PropertiesFile settings (settingsFile());
-    settings.setValue ("theme", ui::activeTheme.name);
-    settings.saveIfNeeded();
+    auto settings = openSettings();
+    settings->setValue ("theme", ui::activeTheme.name);
+    settings->saveIfNeeded();
+}
+
+void ChopShopEditor::setAnimations (bool on)
+{
+    ui::animations = on;
+    for (auto* e : openEditors) e->repaint();
+    if (! rememberSettings) return;
+    auto settings = openSettings();
+    settings->setValue ("animations", on);
+    settings->saveIfNeeded();
+}
+
+std::unique_ptr<juce::PropertiesFile> ChopShopEditor::openSettings()
+{
+    return testSettings != juce::File() ? std::make_unique<juce::PropertiesFile> (testSettings, settingsFile())
+                                        : std::make_unique<juce::PropertiesFile> (settingsFile());
 }
 
 // The theme's colours into JUCE's widgets, then every component hears of it (the strip's start box

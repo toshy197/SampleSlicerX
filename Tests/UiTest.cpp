@@ -238,6 +238,55 @@ int main (int argc, char** argv)
             if (settings != nullptr)
             {
                 snapshot (*editor, "01a_settings");
+                // 1.8: three tabs, Display first; the panel keeps one height
+                using Tab = ui::SettingsPanel::Tab;
+                CHECK (settings->tab == Tab::display && settings->sizes[0].isVisible() && settings->animate.isVisible()
+                           && ! settings->themeChips[0]->isVisible(),
+                       "settings opens on Display");
+                click (settings->tabs[1]);
+                int chips = 0;
+                for (auto* c : settings->themeChips) chips += c->isVisible() ? 1 : 0;
+                CHECK (settings->tab == Tab::theme && chips == 15 && ! settings->sizes[0].isVisible() && ! settings->animate.isVisible(),
+                       "the Theme tab shows 15 themes");
+                snapshot (*editor, "01b_settings_theme");
+                click (settings->tabs[2]);
+                const auto about = ui::SettingsPanel::aboutLines().joinIntoString ("|");
+                CHECK (settings->tab == Tab::about && ui::SettingsPanel::aboutLines()[0] == ui::versionText()
+                           && about.contains ("Pixelify Sans") && about.contains ("Departure Mono") && about.contains ("Inter")
+                           && about.contains ("SIL Open Font License") && ! settings->sizes[0].isVisible() && ! settings->themeChips[0]->isVisible(),
+                       "About shows the version and the fonts");
+                snapshot (*editor, "01c_settings_about");
+                bool fits = settings->getHeight() == ui::SettingsPanel::preferredHeight() && settings->getBottom() < ui::kHeight;
+                for (int t = 0; t < 3; ++t)
+                {
+                    click (settings->tabs[(size_t) t]);
+                    (void) settings->createComponentSnapshot (settings->getLocalBounds());   // the fit check sees every label
+                    for (auto* c : settings->getChildren())
+                        fits = fits && (! c->isVisible() || c->getBottom() <= settings->getHeight() - 8);
+                    fits = fits && settings->contentBottom() <= settings->getHeight() - 8;
+                }
+                CHECK (fits, "the panel's height fits every tab");
+                click (settings->tabs[2]);
+                root.closeOverlay();
+                click (root.top.refresh_);
+                settings = root.overlay != nullptr ? dynamic_cast<ui::SettingsPanel*> (root.overlay->content.get()) : nullptr;
+                CHECK (settings != nullptr && settings->tab == Tab::about, "the tab last used opens again");
+                if (settings == nullptr) return testResult();
+                click (settings->tabs[0]);
+                {
+                    const auto file = temp.getChildFile ("animations.settings");
+                    ChopShopEditor::testSettings = file;
+                    ChopShopEditor::rememberSettings = true;
+                    click (settings->animate);
+                    juce::PropertiesFile saved (file, ChopShopEditor::settingsFile());
+                    CHECK (! ui::animations && ! settings->animate.isOn() && saved.containsKey ("animations")
+                               && ! saved.getBoolValue ("animations", true),
+                           "Animations off is saved");
+                    click (settings->animate);
+                    ChopShopEditor::rememberSettings = false;
+                    ChopShopEditor::testSettings = juce::File();
+                    CHECK (ui::animations, "and on again");
+                }
                 click (settings->sizes[0]);
                 CHECK (editor->getWidth() == 640 && editor->getHeight() == 380 && settings->sizes[0].isOn(), "interface at 50 %");
                 click (settings->sizes[8]);
