@@ -112,9 +112,9 @@ Toolbar row (y 532, height 28):
 
 | Element | x | w |
 |---|---|---|
-| Choose… (chevron at 125) | 16 | 132 |
-| ‹ › preset | 148, 173 | 25 each |
-| Sparkle 16 px (randomize pattern) | 204 | 30 |
+| Choose… (chevron at 155; the design: 125) | 16 | 162 (the design: 132) |
+| ‹ › preset | 178, 203 (the design: 148, 173) | 25 each |
+| Sparkle 16 px (randomize pattern) | 234 (the design: 204) | 30 |
 | "Swing" label | 501 (text y 541) | |
 | Swing value "0%" | 542 | 44 |
 | ‹ Grid › | 600, 626, 674 | 26, 48, 26 |

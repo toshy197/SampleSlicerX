@@ -334,6 +334,23 @@ int main (int argc, char** argv)
         root.closeOverlay();
         while (view.pattern.bars > 1) click (root.sequence.half);   // the first random pattern may be two bars
 
+        // 1.7.2: the pattern is picked at random, so which name the chooser shows differs from run to run;
+        // draw every one of them
+        {
+            auto& choose = root.sequence.choose;
+            juce::StringArray cut;
+            for (int i = 0; i < patterns::kPresets; ++i)
+            {
+                const int before = ui::overflowed.size();
+                choose.label = patterns::presetName (i);
+                (void) choose.createComponentSnapshot (choose.getLocalBounds());
+                if (ui::overflowed.size() > before) cut.add (choose.label);
+            }
+            root.sequence.refresh();
+            if (! cut.isEmpty()) std::printf ("  names cut in the chooser: %s\n", cut.joinIntoString (", ").toRawUTF8());
+            CHECK (cut.isEmpty(), "the pattern chooser shows every pattern's name whole");
+        }
+
         // sequence editing
         click (root.sequence.choose);
         auto* presets = root.overlay != nullptr ? dynamic_cast<ui::PresetPanel*> (root.overlay->content.get()) : nullptr;

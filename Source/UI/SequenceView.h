@@ -1454,10 +1454,11 @@ struct SequenceView : juce::Component
     void resized() override
     {
         const int y = 12, h = 28;
-        choose.setBounds (16, y, 132, h);
-        previous.setBounds (148, y, 25, h);
-        next.setBounds (173, y, 25, h);
-        random.setBounds (204, y, 30, h);
+        // 30 px wider than the design: in Departure Mono the longest name, "Triplet Sixteenths", needs 126 px (1.7.2)
+        choose.setBounds (16, y, 162, h);
+        previous.setBounds (178, y, 25, h);
+        next.setBounds (203, y, 25, h);
+        random.setBounds (234, y, 30, h);
 
         swing.setBounds (542, y, 44, h);
         gridLeft.setBounds (599, y, 28, h);
