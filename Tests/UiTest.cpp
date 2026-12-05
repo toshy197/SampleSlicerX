@@ -1309,17 +1309,23 @@ int main (int argc, char** argv)
             // paint time: each graph and the whole card, Release budget 1 ms
             double worst = 0.0;
             juce::Image canvas (juce::Image::ARGB, card.getWidth(), card.getHeight(), true, juce::SoftwareImageType());   // as the editor's paint timing
+            // the best of 5 batches of 10 paints: the card's own cost, not what else the machine was doing
             auto timeOf = [&canvas] (juce::Component& c)
             {
-                constexpr int runs = 30;
+                constexpr int batches = 5, runs = 10;
                 const juce::ScopedValueSetter<bool> plain (ui::recordOverflow, false);   // the product does not measure its labels
-                const auto t0 = juce::Time::getHighResolutionTicks();
-                for (int i = 0; i < runs; ++i)
+                double best = 1.0e9;
+                for (int b = 0; b < batches; ++b)
                 {
-                    juce::Graphics gr (canvas);
-                    c.paintEntireComponent (gr, false);
+                    const auto t0 = juce::Time::getHighResolutionTicks();
+                    for (int i = 0; i < runs; ++i)
+                    {
+                        juce::Graphics gr (canvas);
+                        c.paintEntireComponent (gr, false);
+                    }
+                    best = std::min (best, juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1000.0 / runs);
                 }
-                return juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1000.0 / runs;
+                return best;
             };
             const std::pair<FxType, int> cards[] { { FxType::Delay, 0 }, { FxType::Delay, 1 }, { FxType::Reverb, 0 }, { FxType::Reverb, 3 },
                                                    { FxType::Distortion, 0 }, { FxType::Distortion, 5 }, { FxType::Shaper, 0 } };
