@@ -1040,7 +1040,7 @@ int main (int argc, char** argv)
             CHECK (empty.picking && empty.picks[0].isVisible(), "+ Add effect opens the picker");
             snapshot (*editor, "13a_effects_picker");
             click (empty.picks[(size_t) FxType::Glitch - 1]);
-            CHECK (view.chains[2].slots[3].type == FxType::Glitch && ! empty.picking && empty.type.isVisible(), "the picker adds the effect");
+            CHECK (view.chains[2].slots[3].type == FxType::Glitch && ! empty.picking && empty.title.isVisible(), "the picker adds the effect");
             empty.chooseType (FxType::None);
             CHECK (view.chains[2].slots[3].type == FxType::None, "remove an effect");
 
@@ -1059,15 +1059,140 @@ int main (int argc, char** argv)
                     }
             }
             CHECK (allModes, "every effect switches between all its modes");
+            // 1.8: a knob both modes name keeps its value; a knob the new mode adds takes that mode's default
             empty.chooseType (FxType::Reverb);
-            empty.chooseMode (3);   // Conv Room
-            const float convMix = view.chains[2].slots[3].p[7];
-            root.ctx.edit ([] (cs::Project& p) { p.chains[2].slots[3].p[7] = 0.123f; });
-            empty.chooseMode (8);   // Conv Cathedral: the same knobs, kept
-            CHECK (view.chains[2].slots[3].mode == 8 && std::abs (view.chains[2].slots[3].p[7] - 0.123f) < 1e-6f, "Conv to Conv keeps the knobs");
-            empty.chooseMode (0);   // Hall: other knobs, back to defaults
-            CHECK (view.chains[2].slots[3].mode == 0 && std::abs (view.chains[2].slots[3].p[7] - convMix) < 1e-6f, "Conv to Hall resets the knobs");
+            root.ctx.edit ([] (cs::Project& p) { p.chains[2].slots[3].p[reverbp::mix] = 0.123f; p.chains[2].slots[3].p[reverbp::decay] = 0.9f; });
+            empty.chooseMode (3);   // Convolve: Mix kept, no Decay
+            CHECK (view.chains[2].slots[3].mode == 3 && std::abs (view.chains[2].slots[3].p[reverbp::mix] - 0.123f) < 1e-6f,
+                   "Hall to Convolve keeps Mix");
+            empty.chooseMode (0);   // Hall: Mix kept, Decay back to Hall's default
+            CHECK (view.chains[2].slots[3].mode == 0 && std::abs (view.chains[2].slots[3].p[reverbp::mix] - 0.123f) < 1e-6f
+                       && std::abs (view.chains[2].slots[3].p[reverbp::decay] - fxInfo (FxType::Reverb, 0).params[reverbp::decay].def) < 1e-6f,
+                   "Convolve to Hall keeps Mix and resets Decay");
+            empty.chooseMode (99);
+            CHECK (view.chains[2].slots[3].mode == fxModeCount (FxType::Reverb) - 1, "a mode past the last is the last");
+            empty.chooseType (FxType::Delay);
+            root.ctx.edit ([] (cs::Project& p) { p.chains[2].slots[3].p[delayp::feedback] = 0.7f; });
+            empty.chooseMode (1);   // Tape: Noise and Drop at Tape's defaults, not the hidden values
+            CHECK (std::abs (view.chains[2].slots[3].p[delayp::noise] - 0.3f) < 1e-6f && view.chains[2].slots[3].p[delayp::drop] == 0.f
+                       && std::abs (view.chains[2].slots[3].p[delayp::feedback] - 0.7f) < 1e-6f,
+                   "Digital to Tape: Noise 30 %, Drop 0, Feedback kept");
             empty.chooseType (FxType::None);
+        }
+
+        // 1.8: the card in the original's layout, every effect and mode on Master slot 1
+        {
+            auto& card = *fx.slots[0];
+            auto now = [&view] () -> const cs::FxSlot& { return view.chains[2].slots[0]; };
+            CHECK (card.graphArea() == juce::Rectangle<int> (13, 34, 252, 48), "the graph area");
+            CHECK (ui::cardLayout (FxType::Delay).button == delayp::sync && ui::cardLayout (FxType::Shaper).button == shaperp::retrig
+                       && ui::cardLayout (FxType::Reverb).button < 0,
+                   "the layout table names each effect's button");
+            juce::StringArray clash, outside, stepFail;
+            for (int t = 1; t < kFxTypes; ++t)
+            {
+                card.chooseType ((FxType) t);
+                const int modes = fxModeCount ((FxType) t);
+                for (int m = 0; m < modes; ++m)
+                {
+                    card.chooseMode (m);
+                    const auto here = juce::String (fxName ((FxType) t)) + " " + fxInfo ((FxType) t, m).name;
+                    // painted plain and hovered: names and values must both fit
+                    for (auto& k : card.knobs) k.over = true;
+                    card.createComponentSnapshot (card.getLocalBounds());
+                    for (auto& k : card.knobs) k.over = false;
+                    card.createComponentSnapshot (card.getLocalBounds());
+
+                    std::vector<juce::Component*> head { &card.power, &card.title, &card.modePrev, &card.modeName, &card.modeNext, &card.close };
+                    if (card.button.isVisible()) head.push_back (&card.button);
+                    for (size_t a = 0; a < head.size(); ++a)
+                    {
+                        const auto r = head[a]->getBounds();
+                        if (! head[a]->isVisible() || r.getY() < 5 || r.getBottom() > 30 || r.getX() < 4 || r.getRight() > card.getWidth() - 4)
+                            outside.add (here + " header " + juce::String ((int) a));
+                        for (size_t b = a + 1; b < head.size(); ++b)
+                            if (r.intersects (head[b]->getBounds())) clash.add (here + " header " + juce::String ((int) a) + "/" + juce::String ((int) b));
+                    }
+                    const auto grip = card.gripArea();
+                    if (grip.getX() < card.title.getRight() || grip.getRight() > card.modePrev.getX())
+                        clash.add (here + " grip");
+                    for (int i = 0; i < kFxParams; ++i)
+                    {
+                        auto& k = card.knobs[(size_t) i];
+                        if (! k.isVisible()) continue;
+                        if (k.getY() < 34 || k.getBottom() > 172 || k.getX() < 4 || k.getRight() > card.getWidth() - 4)
+                            outside.add (here + " knob " + juce::String (i));
+                        for (int j = i + 1; j < kFxParams; ++j)
+                            if (card.knobs[(size_t) j].isVisible() && k.getBounds().intersects (card.knobs[(size_t) j].getBounds()))
+                                clash.add (here + " knobs " + juce::String (i) + "/" + juce::String (j));
+                    }
+                }
+                card.chooseMode (0);
+                click (card.modePrev);
+                if (now().mode != modes - 1) stepFail.add (juce::String (fxName ((FxType) t)) + " back from the first");
+                click (card.modeNext);
+                if (now().mode != 0) stepFail.add (juce::String (fxName ((FxType) t)) + " on from the last");
+                click (card.modeNext);
+                if (now().mode != juce::jmin (1, modes - 1)) stepFail.add (juce::String (fxName ((FxType) t)) + " on");
+            }
+            for (const auto& s : clash) std::printf ("  overlaps: %s\n", s.toRawUTF8());
+            for (const auto& s : outside) std::printf ("  out of place: %s\n", s.toRawUTF8());
+            for (const auto& s : stepFail) std::printf ("  mode arrows: %s\n", s.toRawUTF8());
+            CHECK (clash.isEmpty(), "card: header controls, grip and knobs do not overlap");
+            CHECK (outside.isEmpty(), "card: header in y 5-30, knobs inside the card");
+            CHECK (stepFail.isEmpty(), "card: the mode arrows step and wrap");
+
+            // Delay Digital: four rings, Duck as a slider, Sync in the header
+            card.chooseType (FxType::Delay);
+            auto& feedback = card.knobs[delayp::feedback];
+            auto& duck = card.knobs[delayp::duck];
+            int rings = 0;
+            for (auto& k : card.knobs) rings += k.isVisible() && k.style == ui::Drag::Style::ring ? 1 : 0;
+            CHECK (rings == 4 && duck.isVisible() && duck.style == ui::Drag::Style::strip && ! card.knobs[delayp::sync].isVisible()
+                       && card.button.isVisible() && card.button.label == "Sync",
+                   "Delay: Time, Feedback, Flutter, Mix as rings, Duck a slider, Sync a button");
+            CHECK (card.title.label == "Delay" && card.modeName.label == "Digital", "the header names the effect and mode");
+            card.chooseMode (1);
+            rings = 0;
+            for (auto& k : card.knobs) rings += k.isVisible() && k.style == ui::Drag::Style::ring ? 1 : 0;
+            CHECK (rings == 5 && card.knobs[delayp::drop].isVisible() && card.knobs[delayp::drop].style == ui::Drag::Style::strip,
+                   "Tape adds Noise as a ring and Drop as a slider");
+            card.chooseMode (0);
+            const float sync = now().p[delayp::sync];
+            click (card.button);
+            CHECK (now().p[delayp::sync] != sync, "Sync toggles");
+            click (card.button);
+            CHECK (now().p[delayp::sync] == sync, "and back");
+
+            CHECK (feedback.shownText() == "Feedback", "a ring shows its name");
+            feedback.mouseDown (mouse (feedback, { 20.f, 15.f }, { 20.f, 15.f }));
+            feedback.mouseDrag (mouse (feedback, { 20.f, 5.f }, { 20.f, 15.f }));
+            CHECK (feedback.shownText() == fxValueText (now(), delayp::feedback, now().p[delayp::feedback]).replace (" %", "%")
+                       && now().p[delayp::feedback] > fxInfo (FxType::Delay, 0).params[delayp::feedback].def,
+                   "a dragged ring shows its value");
+            feedback.mouseUp (mouse (feedback, { 20.f, 5.f }, { 20.f, 15.f }));
+            CHECK (feedback.shownText() == "Feedback", "and its name again when let go");
+            doubleClick (feedback, { 20.f, 15.f });
+            CHECK (std::abs (now().p[delayp::feedback] - fxInfo (FxType::Delay, 0).params[delayp::feedback].def) < 1e-6f,
+                   "double-click resets a ring");
+
+            drag (duck, duck.getLocalBounds().toFloat().getCentre(), duck.getLocalBounds().toFloat().getCentre() + juce::Point<float> (30.f, 0.f));
+            CHECK (now().p[delayp::duck] > 0.1f, "a slider drag sets Duck");
+            doubleClick (duck, duck.getLocalBounds().toFloat().getCentre());
+            CHECK (now().p[delayp::duck] == 0.f, "double-click resets a slider");
+
+            card.chooseType (FxType::Shaper);
+            CHECK (card.button.isVisible() && card.button.label == "Retrig", "Shaper: Retrig in the header");
+            click (card.button);
+            CHECK (now().p[shaperp::retrig] >= 0.5f, "Retrig toggles");
+            card.chooseType (FxType::Reverb);
+            CHECK (! card.button.isVisible(), "Reverb has no button");
+
+            click (card.close);
+            CHECK (now().type == FxType::None, "× empties the slot");
+            click (root.undo);
+            CHECK (now().type == FxType::Reverb, "and undo brings it back");
+            card.chooseType (FxType::None);
         }
         fx.slots[0]->chooseType (FxType::Dynamics);
         fx.slots[1]->chooseType (FxType::Filter);

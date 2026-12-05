@@ -672,7 +672,11 @@ struct Drag : juce::Component, juce::SettableTooltipClient
     // dial: the design's small ring with an icon (Pitch, Out), name and a line under it.
     // slider: the design's popover slider: name and value on a line, a 5 px track under them.
     // mini: the design's small effect knob, a disc of `disc` px with a tick, name and value under it.
-    enum class Style { knob, box, bar, macro, dial, slider, mini };
+    // ring: an effect knob as the original's, a 30 px ring with the name under it; the value replaces
+    //       the name while hovered or dragged.
+    // strip: an effect's small slider, the name and a 40 x 4 bar at the right; the value replaces the name
+    //       while hovered or dragged.
+    enum class Style { knob, box, bar, macro, dial, slider, mini, ring, strip };
 
     Style style = Style::box;
     juce::String name;
@@ -693,11 +697,51 @@ struct Drag : juce::Component, juce::SettableTooltipClient
     const juce::Colour* boxFill = &col::panel;   // box: the fill, a col:: colour
     bool over = false, held = false;
 
+    float value01() const          { return get ? juce::jlimit (0.f, 1.f, get()) : 0.f; }
+    juce::String valueText() const { const float v = value01(); return show ? show (v) : juce::String (juce::roundToInt (v * 100.f)); }
+    // ring and strip: the text under the ring or before the bar
+    juce::String shownText() const { return over || held ? valueText() : name; }
+
     void paint (juce::Graphics& g) override
     {
-        const float v = get ? juce::jlimit (0.f, 1.f, get()) : 0.f;
-        const auto value = show ? show (v) : juce::String (juce::roundToInt (v * 100.f));
+        const float v = value01();
+        const auto value = valueText();
         auto r = getLocalBounds();
+
+        if (style == Style::ring)
+        {
+            const juce::Point<float> c ((float) getWidth() * 0.5f, 16.f);
+            constexpr float a0 = -2.36f, a1 = 2.36f, radius = 13.f;
+            g.setColour (col::well);
+            g.fillEllipse (juce::Rectangle<float> (2.f * radius, 2.f * radius).withCentre (c));
+            juce::Path track, arc;
+            track.addCentredArc (c.x, c.y, radius, radius, 0.f, a0, a1, true);
+            arc.addCentredArc (c.x, c.y, radius, radius, 0.f, a0, a0 + (a1 - a0) * v, true);
+            const juce::PathStrokeType stroke (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+            g.setColour (over || held ? col::knobEdge.brighter (0.3f) : col::knobEdge);
+            g.strokePath (track, stroke);
+            g.setColour (col::accent);
+            g.strokePath (arc, stroke);
+            const float angle = a0 + (a1 - a0) * v;
+            g.setColour (col::text);
+            g.drawLine (c.x + std::sin (angle) * 4.f, c.y - std::cos (angle) * 4.f,
+                        c.x + std::sin (angle) * (radius - 4.f), c.y - std::cos (angle) * (radius - 4.f), 1.5f);
+            drawLabel (g, shownText(), { 0, 33, getWidth(), 13 }, over || held ? col::text : col::soft, 9.f, juce::Justification::centred);
+            return;
+        }
+        if (style == Style::strip)
+        {
+            const juce::Rectangle<float> bar ((float) getWidth() - 40.f, (float) getHeight() * 0.5f - 2.f, 40.f, 4.f);
+            drawLabel (g, shownText(), { 0, 0, getWidth() - 46, getHeight() }, over || held ? col::text : col::soft, 9.f,
+                       juce::Justification::centredRight);
+            g.setColour (col::lane);
+            g.fillRoundedRectangle (bar, 2.f);
+            g.setColour (col::accent);
+            g.fillRoundedRectangle (bar.withWidth (juce::jmax (2.f, bar.getWidth() * v)), 2.f);
+            g.setColour (over || held ? col::hot : col::text);
+            g.fillRoundedRectangle (juce::Rectangle<float> (3.f, 8.f).withCentre ({ bar.getX() + juce::jlimit (1.5f, 38.5f, 40.f * v), bar.getCentreY() }), 1.f);
+            return;
+        }
 
         if (style == Style::macro)
         {
