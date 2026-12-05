@@ -634,6 +634,63 @@ static void testStateEdges()
     CHECK (e.toValueTree().isEquivalentTo (d.toValueTree()), "state: loud audio is stable over a second cycle");
 }
 
+// 1.8 widens a slot to 12 knobs. Slots saved with 8 knobs still load; the new knobs take their defaults.
+static void testTwelveKnobs()
+{
+    juce::ValueTree old ("PROJECT");
+    juce::ValueTree chain ("CHAIN");
+    chain.setProperty ("index", 0, nullptr);
+    chain.setProperty ("s0", "1,0,1,0.64,0.45,0.8,0.15,0.1,0,0,0.3", nullptr);
+    old.appendChild (chain, nullptr);
+    SharedProject a;
+    CHECK (a.fromValueTree (old), "state 1.7: loads");
+    const auto& s = a.project.chains[0].slots[0];
+    const float want[] { 0.64f, 0.45f, 0.8f, 0.15f, 0.1f, 0.f, 0.f, 0.3f };
+    bool same = s.type == FxType::Delay && s.on;
+    for (int k = 0; k < 8; ++k) same = same && std::abs (s.p[(size_t) k] - want[k]) < 1.0e-6f;
+    bool defaults = true;
+    for (int k = 8; k < kFxParams; ++k)
+        defaults = defaults && s.p[(size_t) k] == fxInfo (s.type, s.mode).params[(size_t) k].def;
+    CHECK (same && defaults, "state: an 8-value slot from 1.7 loads");
+
+    SharedProject b;
+    b.edit ([] (Project& p)
+    {
+        p.chains[1].slots[2] = defaultSlot (FxType::Delay);
+        for (int k = 0; k < kFxParams; ++k) p.chains[1].slots[2].p[(size_t) k] = 0.05f + 0.07f * (float) k;
+    });
+    SharedProject c;
+    c.fromValueTree (b.toValueTree());
+    bool equal = kFxParams == 12;
+    for (int k = 0; k < kFxParams; ++k)
+        equal = equal && std::abs (c.project.chains[1].slots[2].p[(size_t) k] - (0.05f + 0.07f * (float) k)) < 1.0e-6f;
+    CHECK (equal, "state: twelve values round trip");
+
+    SharedProject d;
+    d.edit ([] (Project& p)
+    {
+        p.chains[2].slots[0] = defaultSlot (FxType::Shaper);
+        p.chains[2].slots[0].points = { { 0.f, 1.f, 0.5f }, { 0.5f, 0.25f, -0.75f }, { 1.f, 1.f, 0.f } };
+    });
+    SharedProject e;
+    e.fromValueTree (d.toValueTree());
+    const auto& pts = e.project.chains[2].slots[0].points;
+    const bool bent = pts.size() == 3 && pts[0].curve == 0.5f && pts[1].curve == -0.75f && pts[2].curve == 0.f;
+    juce::ValueTree xy ("PROJECT");
+    juce::ValueTree xyChain ("CHAIN");
+    xyChain.setProperty ("index", 0, nullptr);
+    xyChain.setProperty ("s0", "8,6,1,0.5,1,0.5,0.5,0,0,0,1", nullptr);
+    xyChain.setProperty ("pts0", "0:1,0.5:0.25,1:1", nullptr);
+    xy.appendChild (xyChain, nullptr);
+    SharedProject f;
+    f.fromValueTree (xy);
+    const auto& old2 = f.project.chains[0].slots[0].points;
+    CHECK (bent && old2.size() == 3 && old2[1].y == 0.25f && old2[1].curve == 0.f,
+           "state: a point's bend round trips; x:y loads with bend 0");
+
+    CHECK ((int) b.toValueTree().getProperty ("version") == 3, "state: the state says version 3");
+}
+
 // A save re-uses the encoded audio of loops that have not changed since the last one.
 static void testStateCache()
 {
@@ -698,6 +755,7 @@ int main()
     testProcessed();
     testState();
     testStateEdges();
+    testTwelveKnobs();
     testStateCache();
     testUndoAudioLimit();
     return testResult();

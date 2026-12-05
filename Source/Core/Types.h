@@ -17,7 +17,7 @@ constexpr int kChains    = 3;    // bus 1, bus 2, master
 constexpr int kKeys      = 128;  // one per MIDI note: keyMap is indexed by note number
 constexpr int kRootNote  = 0;    // where the default key map starts: C0, MIDI note 0
 constexpr int kLegacyFirstKey = 36;   // projects saved before 0.8 kept 48 keys from here (C3)
-constexpr int kFxParams  = 8;
+constexpr int kFxParams  = 12;
 constexpr int kMinSliceSamples = 256;
 
 struct Sample
@@ -128,7 +128,7 @@ struct Pattern
 
 enum class FxType { None = 0, Delay, Reverb, Dynamics, Distortion, Filter, Glitch, Grains, Shaper };
 
-struct ShapePoint { float x = 0.0f, y = 1.0f; };
+struct ShapePoint { float x = 0.0f, y = 1.0f, curve = 0.0f; };   // curve: bend of the segment after the point (1.8)
 
 struct FxSlot
 {

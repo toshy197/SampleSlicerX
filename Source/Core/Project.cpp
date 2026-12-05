@@ -426,7 +426,7 @@ juce::ValueTree SharedProject::toValueTree() const
 {
     const Project p = snapshot();   // encode outside the lock so a save never blocks the audio thread
     juce::ValueTree t ("PROJECT");
-    t.setProperty ("version", 2, nullptr);
+    t.setProperty ("version", 3, nullptr);   // 3: 1.8, twelve knobs a slot
     t.setProperty ("pitch", p.globalPitch, nullptr);
     t.setProperty ("guide", join ({ (int) p.guide.type, p.guide.volumeDb, p.guide.duck }), nullptr);
 
@@ -488,7 +488,7 @@ juce::ValueTree SharedProject::toValueTree() const
             juce::StringArray f { juce::String ((int) s.type), juce::String (s.mode), juce::String ((int) s.on) };
             for (float v : s.p) f.add (juce::String (v));
             juce::StringArray pts;
-            for (auto& pnt : s.points) pts.add (juce::String (pnt.x) + ":" + juce::String (pnt.y));
+            for (auto& pnt : s.points) pts.add (juce::String (pnt.x) + ":" + juce::String (pnt.y) + ":" + juce::String (pnt.curve));
             ct.setProperty ("s" + juce::String (i), f.joinIntoString (","), nullptr);
             ct.setProperty ("pts" + juce::String (i), pts.joinIntoString (","), nullptr);
         }
@@ -497,12 +497,19 @@ juce::ValueTree SharedProject::toValueTree() const
     return t;
 }
 
+// Brings a slot saved by an older version to what its knobs mean now. Version 2 is 1.0-1.7, 3 is 1.8.
+static void migrateSlot (FxSlot& s, int fromVersion)
+{
+    juce::ignoreUnused (s, fromVersion);
+}
+
 bool SharedProject::fromValueTree (const juce::ValueTree& t)
 {
     if (! t.hasType ("PROJECT")) return false;
     const juce::ScopedLock wl (writer);
 
     Project p = makeDefaultProject();
+    const int version = (int) t.getProperty ("version", 2);
     p.globalPitch = juce::jlimit (-24, 24, (int) t.getProperty ("pitch", 0));
     const auto g = split (t.getProperty ("guide").toString());
     if (g.size() >= 3)
@@ -632,18 +639,25 @@ bool SharedProject::fromValueTree (const juce::ValueTree& t)
             for (int i = 0; i < kFxSlots; ++i)
             {
                 const auto f = split (child.getProperty ("s" + juce::String (i)).toString());
-                if (f.size() < 3 + kFxParams) continue;
+                if (f.size() < 3 + 8) continue;               // 1.0-1.7 saved 8 knobs, 1.8 saves 12
                 auto& s = chain.slots[(size_t) i];
                 s.type = (FxType) juce::jlimit (0, (int) FxType::Shaper, f[0].getIntValue());
                 s.mode = juce::jlimit (0, fxModeCount (s.type) - 1, f[1].getIntValue());
                 s.on = f[2].getIntValue() != 0;
+                const int saved = juce::jmin (f.size() - 3, kFxParams);
                 for (int k = 0; k < kFxParams; ++k)
-                    s.p[(size_t) k] = juce::jlimit (0.f, 1.f, f[3 + k].getFloatValue());
+                    s.p[(size_t) k] = k < saved ? juce::jlimit (0.f, 1.f, f[3 + k].getFloatValue())
+                                                : fxInfo (s.type, s.mode).params[(size_t) k].def;
                 s.points.clear();
                 for (auto& tok : split (child.getProperty ("pts" + juce::String (i)).toString()))
-                    if (tok.containsChar (':'))
-                        s.points.push_back ({ juce::jlimit (0.f, 1.f, tok.upToFirstOccurrenceOf (":", false, false).getFloatValue()),
-                                              juce::jlimit (0.f, 1.f, tok.fromFirstOccurrenceOf (":", false, false).getFloatValue()) });
+                {
+                    const auto xy = juce::StringArray::fromTokens (tok, ":", "");
+                    if (xy.size() < 2) continue;
+                    s.points.push_back ({ juce::jlimit (0.f, 1.f, xy[0].getFloatValue()),
+                                          juce::jlimit (0.f, 1.f, xy[1].getFloatValue()),
+                                          xy.size() > 2 ? juce::jlimit (-1.f, 1.f, xy[2].getFloatValue()) : 0.f });
+                }
+                migrateSlot (s, version);
             }
         }
     }
