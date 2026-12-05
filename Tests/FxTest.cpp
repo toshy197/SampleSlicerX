@@ -916,6 +916,38 @@ static void testShaper()
     CHECK (std::abs (retrig.getSample (0, 3200) - want) < 0.02f && std::abs (retrig.getSample (0, 9200) - want) < 0.02f,
            "shaper: Retrig restarts at each hit");
 
+    // a hit late in the song, then the timeline goes back (the DAW loops, or it stops and the effects run on
+    // their own clock): the shape runs on the grid again, never stuck at its first point
+    {
+        auto pump = defaultSlot (FxType::Shaper, 0);
+        pump.p[shaperp::depth] = 1.f;
+        pump.p[shaperp::retrig] = 1.f;
+        fx.reset();
+        Buffer b (2, 512);
+        FxContext ctx;
+        ctx.bpm = 120.0;
+        HitList late;
+        late.add (100);
+        ctx.hits = &late;
+        ctx.position = 400000;
+        b.clear();
+        fx.process (pump, b.getWritePointer (0), b.getWritePointer (1), 512, ctx);
+        HitList none;
+        ctx.hits = &none;
+        int64_t last = 0;
+        for (int64_t pos = 0; pos < 20000; pos += 512)
+        {
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < 512; ++i) b.setSample (c, i, 1.f);
+            ctx.position = last = pos;
+            fx.process (pump, b.getWritePointer (0), b.getWritePointer (1), 512, ctx);
+        }
+        const float gain = b.getSample (0, 511);
+        const float want = shapeAt (shaperPreset (0), (float) std::fmod ((double) (last + 511) / period, 1.0));
+        std::printf ("shaper Retrig after the timeline went back: gain %.3f, the grid's %.3f\n", gain, want);
+        CHECK (std::abs (gain - want) < 0.05f, "shaper: Retrig after the timeline goes back runs on the grid");
+    }
+
     auto custom = defaultSlot (FxType::Shaper, fxModeCount (FxType::Shaper) - 1);
     custom.p[shaperp::depth] = 1.f;
     custom.points = { { 0.f, 0.f, 0.f }, { 1.f, 1.f, 0.f } };

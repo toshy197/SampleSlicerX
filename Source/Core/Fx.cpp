@@ -971,6 +971,9 @@ struct FxProcessor::State
         const float co = smoothCoef (0.001, sr);   // a fixed 2 ms against clicks
         const HitList* hits = retrig ? ctx.hits : nullptr;
         int nextHit = 0;
+        // the timeline went back past the last hit (the DAW looped, or stopped and the effects run on their
+        // own clock): back to the song grid until the next hit
+        if (retrigAt > ctx.position) retrigAt = -1;
         auto phaseAt = [&] (int64_t pos)
         {
             return std::fmod ((double) (retrig && retrigAt >= 0 ? pos - retrigAt : pos), period) / period;
