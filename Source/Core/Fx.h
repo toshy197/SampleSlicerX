@@ -37,6 +37,12 @@ juce::String fxValueText (FxType, int mode, int param, float value);
 // Knob indices by name (1.8). Old indices keep their meaning; names ending in _ are no longer used.
 namespace delayp { enum { time, feedback, highCut, lowCut, flutter, duck, sync, mix, noise, drop }; }
 namespace reverbp { enum { decay, preDelay, damping, lowCut, width_, highCut, duck, mix, size, impulse }; }
+namespace distp { enum { drive, tone, bias_, output, mix = 7, jitter = 8 }; }
+namespace crushp { enum { bits, rate, tone, output }; }   // the Bitcrush mode; Mix and Jitter as distp
+
+// The transfer curve of a Distortion mode at a Drive knob value, x in -1..1 (before the DC filter).
+// Bitcrush (mode 5): the staircase of the Bits knob value.
+float distortionCurve (int mode, float drive, float x) noexcept;
 
 // Convolve's impulse responses (synthesised; the names are ours). The knob stores index / 5.
 const char* impulseName (int index);

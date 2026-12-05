@@ -722,6 +722,12 @@ static void testMigration()
     CHECK (hall.mode == 0 && hall.p[reverbp::decay] == 0.7f && hall.p[reverbp::size] == 0.5f && hall.p[reverbp::highCut] == 1.f
                && hall.p[reverbp::duck] == 0.f && hall.p[reverbp::mix] == 0.3f,
            "migration: a 1.7 Hall keeps Decay, gets Size 50 % and High cut 20 kHz");
+
+    SharedProject e;   // 1.7: bits = 16 - 14 v, so v 0.5 was 9 bits
+    const auto& crush = loadOldSlot (e, "4,5,1,0.5,0.3,1,0.5,0,0,0,1");
+    CHECK (crush.mode == 5 && std::abs ((16.f - 15.f * crush.p[crushp::bits]) - 9.f) < 1.0e-5f && crush.p[distp::jitter] == 0.f
+               && fxValueText (crush, crushp::bits, crush.p[crushp::bits]) == "9.0 bit",
+           "migration: a 1.7 bitcrush keeps its bit depth");
 }
 
 // A save re-uses the encoded audio of loops that have not changed since the last one.

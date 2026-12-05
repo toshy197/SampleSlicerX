@@ -518,6 +518,11 @@ static void migrateSlot (FxSlot& s, int fromVersion, int savedMode)
         s.p[reverbp::highCut] = 1.f;    // index 5 held Shimmer's amount
         s.p[reverbp::duck] = 0.f;
     }
+    if (s.type == FxType::Distortion)
+    {
+        if (s.mode == 5) s.p[crushp::bits] *= 14.f / 15.f;   // 16..2 bits became 16..1: the same depth plays
+        s.p[distp::jitter] = 0.f;
+    }
 }
 
 bool SharedProject::fromValueTree (const juce::ValueTree& t)

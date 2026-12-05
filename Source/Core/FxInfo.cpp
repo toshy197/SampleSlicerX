@@ -75,17 +75,18 @@ std::vector<FxModeInfo> distortionModes()
     const std::array<FxParamInfo, kFxParams> p {{
         { "Drive", 0.4f, U::percent },
         { "Tone", 1.0f, U::hz, 500.f, 20000.f },
-        { "Bias", 0.5f, U::bipolar },
+        { nullptr, 0.5f, U::bipolar },                 // Bias (1.0-1.7), gone
         { "Output", 0.5f, U::db, -18.f, 18.f },
         off, off, off,
         { "Mix", 1.0f, U::percent } }};
     const std::array<FxParamInfo, kFxParams> crush {{
-        { "Bits", 0.4f, U::bits, 16.f, 2.f },
-        { "Downsample", 0.3f, U::percent },
+        { "Bits", 0.4f, U::bits, 16.f, 1.f },
+        { "Rate", 0.3f, U::percent },
         { "Tone", 1.0f, U::hz, 500.f, 20000.f },
         { "Output", 0.5f, U::db, -18.f, 18.f },
         off, off, off,
-        { "Mix", 1.0f, U::percent } }};
+        { "Mix", 1.0f, U::percent },
+        { "Jitter", 0.0f, U::percent } }};
     return { { "Soft Clip", p }, { "Hard Clip", p }, { "Fuzz", p }, { "Fold", p }, { "Crunch", p }, { "Bit Crush", crush } };
 }
 
@@ -215,7 +216,7 @@ static juce::String valueText (const FxParamInfo& i, float v)
         case FxUnit::division: return divisionNames[juce::roundToInt (v * 11.f)];
         case FxUnit::ratio:    return juce::String (lin, 1) + ":1";
         case FxUnit::toggle:   return v >= 0.5f ? "On" : "Off";
-        case FxUnit::bits:     return juce::String (juce::roundToInt (lin)) + " bit";
+        case FxUnit::bits:     return juce::String (lin, 1) + " bit";
         case FxUnit::impulse:  return impulseName (impulseIndex (v));
         case FxUnit::msExpo:
         {

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <new>
+#include <set>
 
 using namespace cs;
 
@@ -798,6 +799,82 @@ static void testReverb()
            "reverb: Shimmer at the longest Decay still fades");
 }
 
+// Distortion, 1.8: no Bias, Bitcrush down to 1 bit with Jitter, the curve shared with the graph.
+static void testDistortion()
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    FxProcessor fx;
+    fx.prepare (kTestSr, irs);
+    const int len = (int) (2 * kTestSr);
+    Buffer sine (2, len);
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < len; ++i) sine.setSample (c, i, 0.9f * (float) std::sin (kTwoPi * 441.0 * i / kTestSr));
+
+    auto crush = defaultSlot (FxType::Distortion, 5);
+    crush.p[crushp::bits] = 1.f;
+    crush.p[crushp::rate] = 0.f;
+    crush.p[crushp::tone] = 1.f;
+    crush.p[crushp::output] = 0.5f;
+    crush.p[kMixParam] = 1.f;
+    Buffer one (2, len);   // a phase that never lands on 0: exact silence stays 0, by design
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < len; ++i) one.setSample (c, i, 0.9f * (float) std::sin (kTwoPi * 441.0 * i / kTestSr + 0.3));
+    runFrom (fx, crush, one, 0);
+    std::set<float> levels;
+    for (int i = 0; i < len; ++i) levels.insert (one.getSample (0, i));
+    CHECK (levels.size() == 2 && fxValueText (crush, crushp::bits, 1.f) == "1.0 bit" && fxValueText (crush, crushp::bits, 0.8f) == "4.0 bit",
+           "bitcrush: 1 bit gives two levels");
+
+    crush.p[crushp::bits] = 0.5f;
+    crush.p[crushp::rate] = 0.5f;
+    auto render = [&] (float jitter, int from)
+    {
+        auto s = crush;
+        s.p[distp::jitter] = jitter;
+        auto b = sine;
+        runFrom (fx, s, b, from);
+        return b;
+    };
+    const auto steady = render (0.f, 0), shaky = render (1.f, 0), again = render (1.f, 0), late = render (1.f, (int) (0.7 * kTestSr) + 31);
+    float worst = 0.f;
+    for (int c = 0; c < 2; ++c)
+        for (int i = len / 2; i < len; ++i)
+            worst = juce::jmax (worst, std::abs (shaky.getSample (c, i) - late.getSample (c, i)));
+    CHECK (difference (steady, shaky) > 0.01f && difference (shaky, again) == 0.f && worst < 1.0e-6f,
+           "bitcrush: Jitter varies the hold and repeats");
+
+    auto soft = defaultSlot (FxType::Distortion, 0);
+    soft.p[kMixParam] = 1.f;
+    auto a = sine, b = sine;
+    soft.p[distp::bias_] = 0.f;
+    runFrom (fx, soft, a, 0);
+    soft.p[distp::bias_] = 1.f;
+    runFrom (fx, soft, b, 0);
+    CHECK (difference (a, b) == 0.f, "distortion: Bias has no effect");
+
+    // the DSP after its DC filter has settled: the curve less its average over one period (100 samples)
+    bool same = true;
+    for (int mode = 0; mode < 5; ++mode)
+    {
+        auto s = defaultSlot (FxType::Distortion, mode);
+        s.p[distp::tone] = 1.f;
+        s.p[distp::output] = 0.5f;
+        s.p[kMixParam] = 1.f;
+        auto out = sine;
+        runFrom (fx, s, out, 0);
+        double mean = 0.0;
+        for (int i = 0; i < 100; ++i) mean += distortionCurve (mode, s.p[distp::drive], sine.getSample (0, i));
+        mean /= 100.0;
+        float err = 0.f;
+        for (int i = len - 4410; i < len; ++i)
+            err = juce::jmax (err, std::abs (out.getSample (0, i) - (distortionCurve (mode, s.p[distp::drive], sine.getSample (0, i)) - (float) mean)));
+        std::printf ("distortion mode %d: largest difference from the curve %.4f\n", mode, err);
+        same = same && err < 0.05f;
+    }
+    CHECK (same, "distortionCurve is what the DSP applies");
+}
+
 // Free modes read their knob in Hz; Sync modes as a note value.
 static void testFreeKnobLabels()
 {
@@ -823,6 +900,7 @@ int main()
     testFreeKnobLabels();
     testDelay();
     testReverb();
+    testDistortion();
     testIdleCost();
     CHECK (allocations == 0, "no C++ allocations while processing");
     return testResult();

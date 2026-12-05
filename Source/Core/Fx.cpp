@@ -213,6 +213,29 @@ struct Fdn
 }
 
 //==============================================================================
+// Mid-rise steps, so 1 bit gives two levels; digital silence (and the last of a tail) stays silent.
+static float crushLevel (float x, float steps) noexcept
+{
+    return std::abs (x) < 1.0e-5f ? 0.f : (std::floor (x * steps) + 0.5f) / steps;
+}
+
+static float crushSteps (float bitsKnob) noexcept { return std::pow (2.f, lin (bitsKnob, 16.f, 1.f) - 1.f); }
+
+float distortionCurve (int mode, float drive, float x) noexcept
+{
+    if (mode == 5) return crushLevel (x, crushSteps (drive));
+    x *= dbGain (drive * 36.f);
+    switch (mode)
+    {
+        case 0:  return std::tanh (x);
+        case 1:  return juce::jlimit (-1.f, 1.f, x);
+        case 2:  return x >= 0.f ? 1.f - std::exp (-3.f * x) : -(1.f - std::exp (6.f * x)) * 0.7f;
+        case 3:  return std::sin (x * 1.5707963f);
+        default: return std::tanh (x) * 0.7f + juce::jlimit (-0.3f, 0.3f, x * 2.f) + 0.1f * std::sin (x * 9.f) * juce::jmin (1.f, std::abs (x));
+    }
+}
+
+//==============================================================================
 void ImpulseResponses::prepare (double sr)
 {
     static constexpr double seconds[kCount] { 0.4, 0.9, 1.2, 0.35, 0.8, 2.5 };
@@ -307,6 +330,7 @@ struct FxProcessor::State
     // distortion
     float tone[2] {}, dcIn[2] {}, dcOut[2] {}, held[2] {};
     double holdPhase = 1.0;
+    int64_t holdIndex = -1;
 
     // filter
     Svf svf;
@@ -348,6 +372,7 @@ struct FxProcessor::State
         xHigh.reset();
         for (int c = 0; c < 2; ++c) tone[c] = dcIn[c] = dcOut[c] = held[c] = 0.f;
         holdPhase = 1.0;
+        holdIndex = -1;
         svf.clear();
         env = 0.f;
         coefsValid = false;
@@ -658,16 +683,28 @@ struct FxProcessor::State
     }
 
     //==========================================================================
-    void distortion (const FxSlot& s, float* l, float* r, int n)
+    // Bitcrush holds: hold k starts at (k + shift) * length on the song timeline, the shift hashed
+    // per hold and scaled by Jitter (each hold 50-150 % long at full Jitter). A function of the position.
+    int64_t holdAt (int64_t pos, double length, float jitter) const noexcept
+    {
+        auto start = [&] (int64_t k) { return ((double) k + 0.25 * jitter * (hashUnit (k, seed, 0, 41) * 2.f - 1.f)) * length; };
+        const int64_t k = (int64_t) std::floor ((double) pos / length);
+        if ((double) pos < start (k)) return k - 1;
+        if ((double) pos >= start (k + 1)) return k + 1;
+        return k;
+    }
+
+    void distortion (const FxSlot& s, float* l, float* r, int n, const FxContext& ctx)
     {
         const float mix = s.p[kMixParam];
         const bool crush = mode == 5;
-        const float drive = dbGain (s.p[0] * 36.f);
-        const float toneCo = lowpassCoef (expo (crush ? s.p[2] : s.p[1], 500.f, 20000.f), sr);
-        const float bias = crush ? 0.f : (s.p[2] - 0.5f) * 0.8f;
-        const float output = dbGain (lin (s.p[3], -18.f, 18.f));
-        const float steps = std::pow (2.f, lin (s.p[0], 16.f, 2.f) - 1.f);
-        const double holdRate = std::pow (2.0, -(double) s.p[1] * 6.0);
+        const float toneKnob = crush ? s.p[crushp::tone] : s.p[distp::tone];
+        const bool toneOn = toneKnob < 0.999f;   // fully open: no filter at all
+        const float toneCo = lowpassCoef (expo (toneKnob, 500.f, 20000.f), sr);
+        const float output = dbGain (lin (s.p[distp::output], -18.f, 18.f));
+        const float steps = crushSteps (s.p[crushp::bits]);
+        const double holdLength = std::pow (2.0, (double) s.p[crushp::rate] * 6.0);   // 1-64 samples
+        const float jitter = s.p[distp::jitter];
 
         for (int i = 0; i < n; ++i)
         {
@@ -675,8 +712,9 @@ struct FxProcessor::State
             bool take = false;
             if (crush)
             {
-                holdPhase += holdRate;
-                if (holdPhase >= 1.0) { holdPhase -= std::floor (holdPhase); take = true; }
+                const int64_t k = holdAt (ctx.position + i, holdLength, jitter);
+                take = k != holdIndex;
+                holdIndex = k;
             }
             for (int c = 0; c < 2; ++c)
             {
@@ -684,28 +722,24 @@ struct FxProcessor::State
                 float x;
                 if (crush)
                 {
-                    if (take) held[c] = std::round (dry * steps) / steps;
+                    if (take) held[c] = crushLevel (dry, steps);
                     x = held[c];
                 }
                 else
                 {
-                    x = dry * drive + bias;
-                    switch (mode)
-                    {
-                        case 0:  x = std::tanh (x); break;
-                        case 1:  x = juce::jlimit (-1.f, 1.f, x); break;
-                        case 2:  x = x >= 0.f ? 1.f - std::exp (-3.f * x) : -(1.f - std::exp (6.f * x)) * 0.7f; break;
-                        case 3:  x = std::sin (x * 1.5707963f); break;
-                        default: x = std::tanh (x) * 0.7f + juce::jlimit (-0.3f, 0.3f, x * 2.f) + 0.1f * std::sin (x * 9.f) * juce::jmin (1.f, std::abs (x)); break;
-                    }
-                    // remove the DC the bias and asymmetric curves add
+                    x = distortionCurve (mode, s.p[distp::drive], dry);
+                    // remove the DC the asymmetric curves add
                     const float y = x - dcIn[c] + 0.9985f * dcOut[c];
                     dcIn[c] = x;
                     dcOut[c] = y;
                     x = y;
                 }
-                tone[c] += toneCo * (x - tone[c]);
-                *io[c] = dry + mix * (tone[c] * output - dry);
+                if (toneOn)
+                {
+                    tone[c] += toneCo * (x - tone[c]);
+                    x = tone[c];
+                }
+                *io[c] = dry + mix * (x * output - dry);
             }
         }
     }
@@ -999,7 +1033,7 @@ void FxProcessor::process (const FxSlot& slot, float* l, float* r, int n, const 
         case FxType::Delay:      s.delay (slot, l, r, n, c); break;
         case FxType::Reverb:     s.reverbProcess (slot, l, r, n); break;
         case FxType::Dynamics:   s.dynamics (slot, l, r, n); break;
-        case FxType::Distortion: s.distortion (slot, l, r, n); break;
+        case FxType::Distortion: s.distortion (slot, l, r, n, c); break;
         case FxType::Filter:     s.filter (slot, l, r, n, c); break;
         case FxType::Glitch:     s.glitch (slot, l, r, n, c); break;
         case FxType::Grains:     s.granular (slot, l, r, n, c); break;
