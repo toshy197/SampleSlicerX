@@ -176,6 +176,12 @@ struct Macros : juce::Component
             addAndMakeVisible (knobs[i]);
         }
         knobs[3].centred = true;
+        knobs[3].show = [p = ctx.proc.apvts.getParameter (ids::tight)] (float v)   // as the cells draw it
+        {
+            const float t = p->convertFrom0to1 (v);
+            const int n = juce::roundToInt (std::abs (t) * 100.f);
+            return n == 0 ? juce::String ("0%") : juce::String (t < 0.f ? "OUT " : "IN ") + juce::String (n) + "%";
+        };
         knobs[4].show = [this] (float v)
         {
             const int st = juce::roundToInt (v * 24.f);

@@ -230,6 +230,25 @@ static void testCellFeatures()
     o = run (pr, m, kBar);
     CHECK (near (o.at (100), 0.1f) && o.at (kSlice * 2 / 5 - 100) < 0.01f && o.at (kSlice / 2) == 0.f, "tight left cuts and fades out early");
 
+    // the cells draw Tight's fade from tightFades: it must be what plays (slice 0 holds 0.1, linear fades)
+    auto full = [&] (int i) { return std::abs (o.at (i) - 0.1f) < 1.0e-6f; };
+    m.tight = -0.4f;
+    o = run (pr, m, kBar);
+    auto tf = tightFades (0.f, 0.f, m.tight);
+    int end = 1;
+    while (end < kSlice && o.at (end) != 0.f) ++end;
+    int fadeFrom = end - 1;
+    while (fadeFrom > 0 && ! full (fadeFrom - 1)) --fadeFrom;
+    const int len = juce::roundToInt ((float) kSlice * tf.keep);
+    const bool cutRight = std::abs (end - len) <= 1 && std::abs ((end - fadeFrom) - juce::roundToInt ((float) len * tf.fadeOut)) <= 1;
+    m.tight = 0.6f;
+    o = run (pr, m, kBar);
+    tf = tightFades (0.f, 0.f, m.tight);
+    int firstFull = 0;
+    while (firstFull < kSlice && ! full (firstFull)) ++firstFull;
+    CHECK (cutRight && tf.keep == 1.f && std::abs (firstFull - juce::roundToInt ((float) kSlice * tf.fadeIn)) <= 1,
+           "tightFades is what a hit plays");
+
     m = {};
     pr = makeProject();
     addCell (pr, 1, 4, 0);

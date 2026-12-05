@@ -6,6 +6,13 @@
 
 namespace cs
 {
+TightFades tightFades (float cellFadeIn, float cellFadeOut, float tight) noexcept
+{
+    tight = juce::jlimit (-1.f, 1.f, tight);
+    const float early = juce::jmax (0.f, -tight), late = juce::jmax (0.f, tight);
+    return { 1.f - 0.6f * early, juce::jmin (1.f, cellFadeIn + 0.5f * late), juce::jmin (1.f, cellFadeOut + 0.5f * early) };
+}
+
 namespace
 {
 constexpr int kNoPreview = 0, kStopPreview = -1;
@@ -362,7 +369,8 @@ void Player::start (const Project& pr, const Macros& m, const Event& e)
 
         // Tight: left of centre ends the hit early and fades it out, right of centre fades it in
         const float tight = juce::jlimit (-1.f, 1.f, m.tight);
-        const float early = juce::jmax (0.f, -tight), late = juce::jmax (0.f, tight);
+        const float early = juce::jmax (0.f, -tight);
+        const auto tf = tightFades (c.fadeIn, c.fadeOut, tight);
 
         // A hit that the next cut part plays on from runs on by the de-click time and fades out while
         // that part fades in, so the two add up to the unbroken sound.
@@ -370,9 +378,9 @@ void Player::start (const Project& pr, const Macros& m, const Event& e)
         // Drum: an ungated hit keeps its whole tail, to the end of its slice; the next hit still stops it
         const bool rings = loop.drum && gate >= 1.f && c.repeats == 1;
         if (! rings) v.length = juce::jmin (v.length, gated + (v.joins ? v.declick : 0));
-        v.length = juce::jmax (1, juce::roundToInt ((float) v.length * (1.f - 0.6f * early)));
-        v.fadeIn = juce::roundToInt ((float) v.length * juce::jmin (1.f, c.fadeIn + 0.5f * late));
-        v.fadeOut = juce::roundToInt ((float) v.length * juce::jmin (1.f, c.fadeOut + 0.5f * early));
+        v.length = juce::jmax (1, juce::roundToInt ((float) v.length * tf.keep));
+        v.fadeIn = juce::roundToInt ((float) v.length * tf.fadeIn);
+        v.fadeOut = juce::roundToInt ((float) v.length * tf.fadeOut);
         v.shapeIn = std::pow (2.f, 2.f * c.curveIn);
         v.shapeOut = std::pow (2.f, 2.f * c.curveOut);
         v.gain *= juce::Decibels::decibelsToGain (c.gainDb, -60.f);

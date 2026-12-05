@@ -430,6 +430,52 @@ int main (int argc, char** argv)
                 std::printf ("  wave columns %d, top %d, bottom %d of %d, centres %.1f..%.1f\n",
                              columns, top, bottom, shot.getHeight(), lowCentre, highCentre);
         }
+        {
+            // Tight (1.8): its text, and its fade drawn on the cells from the player's own numbers
+            auto& tight = root.macros.knobs[3];
+            CHECK (tight.show (0.3f) == "OUT 40%" && tight.show (0.81f) == "IN 62%" && tight.show (0.5f) == "0%",
+                   "Tight reads OUT 40% and IN 62%");
+
+            const auto ref = patterns::refOf (view, cells[2]);
+            const auto colour = ui::sliceColour (ref.loop, (float) ref.slice / (float) view.loops[(size_t) ref.loop].starts.size());
+            const auto r = grid.cellBounds (2).toNearestInt();
+            // contrast against the empty lane above the wave, in each column of the wave's band
+            const int bandTop = (int) ui::CellGrid::kTop + 16, bandBottom = grid.getHeight() - 5;
+            auto ink = [&] (const juce::Image& shot, int x)
+            {
+                const auto bg = shot.getPixelAt (x, bandTop - 3);
+                int sum = 0;
+                for (int y = bandTop; y < bandBottom; ++y)
+                {
+                    const auto p = shot.getPixelAt (x, y);
+                    sum += std::abs (p.getRed() - bg.getRed()) + std::abs (p.getGreen() - bg.getGreen()) + std::abs (p.getBlue() - bg.getBlue());
+                }
+                return sum;
+            };
+            root.ctx.setParam (ids::tight, 0.5f);
+            root.tick();
+            const auto plain = grid.createComponentSnapshot (grid.getLocalBounds());
+            int first = -1, last = -1;   // the columns the wave covers, its thin tail included
+            for (int x = r.getX() + 3; x < r.getRight() - 1; ++x)
+                if (ink (plain, x) > 60) { if (first < 0) first = x; last = x; }
+            root.ctx.setParam (ids::tight, 0.3f);   // -0.4: the last 0.6 x 0.4 of the hit goes
+            root.tick();
+            const auto cut = grid.createComponentSnapshot (grid.getLocalBounds());
+            const int from = last - juce::roundToInt (0.6f * 0.4f * (float) (last - first)) + 2;
+            int before = 0, after = 0;
+            for (int x = from; x < last; ++x) { before += ink (plain, x); after += ink (cut, x); }
+            std::printf ("Tight -0.4: contrast in the cut part %d, was %d (columns %d..%d)\n", after, before, from, last);
+            CHECK (first >= 0 && last - from > 4 && after < before * 7 / 10, "a cell shows Tight's fade");
+
+            root.ctx.setParam (ids::tight, 0.5f);
+            root.tick();
+            const auto back = grid.createComponentSnapshot (grid.getLocalBounds());
+            bool same = back.getWidth() == plain.getWidth();
+            for (int y = 0; same && y < back.getHeight(); ++y)
+                for (int x = 0; same && x < back.getWidth(); ++x)
+                    same = back.getPixelAt (x, y) == plain.getPixelAt (x, y);
+            CHECK (same, "at Tight 0 the cell is as in 1.7.2");
+        }
 
         const float h = (float) grid.getHeight();
         auto mid = [&] (int cell, float x = 0.5f) { const auto r = grid.cellBounds (cell); return juce::Point<float> (r.getX() + r.getWidth() * x, h * 0.55f); };

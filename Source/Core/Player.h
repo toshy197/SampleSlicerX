@@ -8,6 +8,11 @@ namespace cs
 {
 constexpr int kVoices = 28;
 
+// What the Tight macro (-1..1) does to a sequencer hit, shared by the player and the cells' drawing:
+// the share of the hit that plays (left of centre ends it early), and its fades as shares of that.
+struct TightFades { float keep = 1.f, fadeIn = 0.f, fadeOut = 0.f; };
+TightFades tightFades (float cellFadeIn, float cellFadeOut, float tight) noexcept;
+
 // Sample offsets of the slice hits in the last block, per effect chain (bus 1, bus 2, master).
 // Effects use them to retrigger envelopes.
 struct HitList

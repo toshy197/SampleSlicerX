@@ -33,12 +33,14 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
     juce::Point<float> downAt;
     float downValue = 0.f;
     float shownHead = -1.f, shownGate = 1.f;   // playhead and Gate macro, as last drawn
+    float shownTight = 0.f;                    // Tight macro (-1..1), as last drawn
     double viewFirst = 0.0, viewSpan = 0.0;   // steps in view; 0 = the whole pattern
     std::function<void()> viewChanged;
 
     explicit CellGrid (Context& c) : ctx (c)
     {
         shownGate = gateMacro();
+        shownTight = tightMacro();
         setWantsKeyboardFocus (true);
     }
 
@@ -72,11 +74,13 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
     }
 
     float gateMacro() const { return ctx.proc.apvts.getRawParameterValue (ids::gate)->load(); }
+    float tightMacro() const { return ctx.proc.apvts.getRawParameterValue (ids::tight)->load(); }
 
     // The playhead and the Gate macro change without an edit: repaint only what they touch.
     void tick()
     {
         if (const float gate = gateMacro(); gate != shownGate) { shownGate = gate; repaint(); }
+        if (const float tight = tightMacro(); tight != shownTight) { shownTight = tight; repaint(); }
         const float head = ctx.proc.engine.player.playheadStep();
         if (head == shownHead) return;
         repaintHead (shownHead);
@@ -265,6 +269,38 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
                 g.setColour (col::shade.withAlpha (selected ? 0.3f : 0.55f));
                 for (int k = 0; k < c.repeats; ++k)
                     g.fillRect (r.getX() + (float) k * hit + hit * gate, kTop, hit * (1.f - gate), h - kTop);
+
+                // Tight: the end of each hit it takes off, dimmed, and the fades it gives, from the
+                // numbers the player uses. Nothing is drawn at the centre.
+                if (shownTight != 0.f && heard >= 2.0)
+                {
+                    const auto tf = cs::tightFades (c.fadeIn, c.fadeOut, shownTight);
+                    const float played = (hit - 1.f) * juce::jmin ((float) (heard / span), gate);
+                    const float waveTop = kTop + 15.f, waveH = h - kTop - 19.f;
+                    for (int k = 0; k < c.repeats; ++k)
+                    {
+                        const float x0 = r.getX() + (float) k * hit, kept = played * tf.keep;
+                        g.setColour ((selected ? col::chosen : col::lane).withAlpha (0.6f));   // toward the cell's own ground
+                        g.fillRect (x0 + kept, waveTop, played - kept, waveH);
+                        g.setColour (col::accent.withAlpha (0.9f));
+                        for (bool in : { true, false })
+                        {
+                            const float fade = in ? tf.fadeIn : tf.fadeOut;
+                            if (fade <= 0.f) continue;
+                            const float exponent = std::pow (2.f, 2.f * (in ? c.curveIn : c.curveOut));
+                            juce::Path path;
+                            for (int s = 0; s <= 24; ++s)
+                            {
+                                const float x = (float) s / 24.f;
+                                const float px = in ? x0 + x * fade * kept : x0 + kept - x * fade * kept;
+                                const float py = waveTop + waveH * (1.f - std::pow (x, exponent));
+                                if (s == 0) path.startNewSubPath (px, py);
+                                else path.lineTo (px, py);
+                            }
+                            g.strokePath (path, juce::PathStrokeType (1.f));
+                        }
+                    }
+                }
 
                 // fade curves
                 g.setColour (col::text.withAlpha (selected ? 0.95f : 0.55f));
