@@ -875,6 +875,75 @@ static void testDistortion()
     CHECK (same, "distortionCurve is what the DSP applies");
 }
 
+// Shaper, 1.8: Retrig at hits, a bend per point, the phase published for the display.
+static void testShaper()
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    FxProcessor fx;
+    fx.prepare (kTestSr, irs);
+    const int len = (int) kTestSr;
+    // DC in, so the output is the gain; hits at the given samples
+    auto run = [&] (const FxSlot& slot, std::initializer_list<int> hitsAt)
+    {
+        Buffer b (2, len);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < len; ++i) b.setSample (c, i, 1.f);
+        fx.reset();
+        for (int pos = 0; pos < len; pos += 512)
+        {
+            const int n = juce::jmin (512, len - pos);
+            HitList hits;
+            for (int h : hitsAt)
+                if (h >= pos && h < pos + n) hits.add (h - pos);
+            FxContext ctx;
+            ctx.bpm = 120.0;
+            ctx.position = pos;
+            ctx.hits = &hits;
+            counting = true;
+            fx.process (slot, b.getWritePointer (0, pos), b.getWritePointer (1, pos), n, ctx);
+            counting = false;
+        }
+        return b;
+    };
+
+    auto ramp = defaultSlot (FxType::Shaper, 2);   // Ramp Up
+    ramp.p[shaperp::depth] = 1.f;
+    ramp.p[shaperp::retrig] = 1.f;
+    const double period = 0.5 * kTestSr;          // Rate's default: 1/4 at 120 BPM
+    const auto retrig = run (ramp, { 3000, 9000 });
+    const float want = shapeAt (shaperPreset (2), (float) (200.0 / period));
+    CHECK (std::abs (retrig.getSample (0, 3200) - want) < 0.02f && std::abs (retrig.getSample (0, 9200) - want) < 0.02f,
+           "shaper: Retrig restarts at each hit");
+
+    auto custom = defaultSlot (FxType::Shaper, fxModeCount (FxType::Shaper) - 1);
+    custom.p[shaperp::depth] = 1.f;
+    custom.points = { { 0.f, 0.f, 0.f }, { 1.f, 1.f, 0.f } };
+    const auto straight = run (custom, {});
+    custom.points[0].curve = 0.5f;
+    const auto bent = run (custom, {});
+    const int mid = (int) (period / 2);
+    CHECK (std::abs (shapeAt (custom.points, 0.5f) - std::pow (0.5f, 2.5f)) < 1.0e-6f
+               && std::abs (bent.getSample (0, mid) - std::pow (0.5f, 2.5f)) < 0.02f
+               && straight.getSample (0, mid) - bent.getSample (0, mid) > 0.2f,
+           "shaper: a bend changes the gain between points");
+
+    auto plain = defaultSlot (FxType::Shaper, 0);
+    Buffer b (2, 1024);
+    b.clear();
+    fx.reset();
+    FxContext ctx;
+    ctx.position = 1000;
+    fx.process (plain, b.getWritePointer (0), b.getWritePointer (1), 512, ctx);
+    const float first = fx.display().phase.load();
+    ctx.position = 1512;
+    fx.process (plain, b.getWritePointer (0, 512), b.getWritePointer (1, 512), 512, ctx);
+    const float second = fx.display().phase.load();
+    CHECK (first >= 0.f && first < 1.f && std::abs (first - (float) (1512.0 / period)) < 1.0e-4f
+               && std::abs (second - first - (float) (512.0 / period)) < 1.0e-4f,
+           "shaper: the display phase follows the block");
+}
+
 // Free modes read their knob in Hz; Sync modes as a note value.
 static void testFreeKnobLabels()
 {
@@ -901,6 +970,7 @@ int main()
     testDelay();
     testReverb();
     testDistortion();
+    testShaper();
     testIdleCost();
     CHECK (allocations == 0, "no C++ allocations while processing");
     return testResult();

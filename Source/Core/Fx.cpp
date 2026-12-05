@@ -221,6 +221,23 @@ static float crushLevel (float x, float steps) noexcept
 
 static float crushSteps (float bitsKnob) noexcept { return std::pow (2.f, lin (bitsKnob, 16.f, 1.f) - 1.f); }
 
+float shapeAt (const std::vector<ShapePoint>& pts, float x) noexcept
+{
+    if (pts.empty()) return 1.f;
+    if (x <= pts.front().x) return pts.front().y;
+    for (size_t i = 1; i < pts.size(); ++i)
+        if (x < pts[i].x)
+        {
+            const auto& a = pts[i - 1];
+            const auto& b = pts[i];
+            const float t = juce::jlimit (0.f, 1.f, (x - a.x) / juce::jmax (1.0e-6f, b.x - a.x));
+            const float c = juce::jlimit (-1.f, 1.f, a.curve);
+            const float bent = c >= 0.f ? std::pow (t, 1.f + 3.f * c) : 1.f - std::pow (1.f - t, 1.f - 3.f * c);
+            return a.y + (b.y - a.y) * bent;
+        }
+    return pts.back().y;
+}
+
 float distortionCurve (int mode, float drive, float x) noexcept
 {
     if (mode == 5) return crushLevel (x, crushSteps (drive));
@@ -351,6 +368,8 @@ struct FxProcessor::State
 
     // shaper
     float shaperGain = 1.f;
+    int64_t retrigAt = -1;     // song position of the last hit (Retrig); -1: none yet, run on the song grid
+    float displayPhase = -1.f;
 
     void clear()
     {
@@ -383,6 +402,8 @@ struct FxProcessor::State
         for (auto& g : grains) g.on = false;
         spawnSlot = spawnAt = -1;
         shaperGain = 1.f;
+        retrigAt = -1;
+        displayPhase = -1.f;
     }
 
     //==========================================================================
@@ -940,38 +961,32 @@ struct FxProcessor::State
     }
 
     //==========================================================================
-    static float curveAt (const std::vector<ShapePoint>& pts, float x) noexcept
-    {
-        if (pts.empty()) return 1.f;
-        if (x <= pts.front().x) return pts.front().y;
-        for (size_t i = 1; i < pts.size(); ++i)
-            if (x < pts[i].x)
-            {
-                const auto& a = pts[i - 1];
-                const auto& b = pts[i];
-                return a.y + (b.y - a.y) * (x - a.x) / juce::jmax (1.0e-6f, b.x - a.x);
-            }
-        return pts.back().y;
-    }
-
     void shaper (const FxSlot& s, float* l, float* r, int n, const FxContext& ctx)
     {
         const bool custom = mode == fxModeCount (FxType::Shaper) - 1;
         const auto& pts = custom ? s.points : shaperPreset (mode);
-        const double period = juce::jmax (16.0, divisionBeats (s.p[0]) * 60.0 / ctx.bpm * sr);
-        const float depth = s.p[1], phase = s.p[3], mix = s.p[kMixParam];
-        const float co = smoothCoef (lin (s.p[2], 0.f, 40.f) * 0.001 * 0.5, sr);
+        const double period = juce::jmax (16.0, divisionBeats (s.p[shaperp::rate]) * 60.0 / ctx.bpm * sr);
+        const float depth = s.p[shaperp::depth], mix = s.p[kMixParam];
+        const bool retrig = s.p[shaperp::retrig] >= 0.5f;
+        const float co = smoothCoef (0.001, sr);   // a fixed 2 ms against clicks
+        const HitList* hits = retrig ? ctx.hits : nullptr;
+        int nextHit = 0;
+        auto phaseAt = [&] (int64_t pos)
+        {
+            return std::fmod ((double) (retrig && retrigAt >= 0 ? pos - retrigAt : pos), period) / period;
+        };
 
         for (int i = 0; i < n; ++i)
         {
-            double ph = std::fmod ((double) (ctx.position + i), period) / period + phase;
-            ph -= std::floor (ph);
-            const float target = 1.f - depth * (1.f - curveAt (pts, (float) ph));
+            while (hits != nullptr && nextHit < hits->count && hits->at[nextHit] <= i)
+                retrigAt = ctx.position + hits->at[nextHit++];
+            const float target = 1.f - depth * (1.f - shapeAt (pts, (float) phaseAt (ctx.position + i)));
             shaperGain += co * (target - shaperGain);
             const float g = 1.f + mix * (shaperGain - 1.f);
             l[i] *= g;
             r[i] *= g;
         }
+        displayPhase = (float) phaseAt (ctx.position + n);
     }
 };
 
@@ -1013,6 +1028,7 @@ void FxProcessor::process (const FxSlot& slot, float* l, float* r, int n, const 
     if (slot.type == FxType::None || ! slot.on)
     {
         s.type = FxType::None;   // start clean when it comes back
+        shown.phase.store (-1.f, std::memory_order_relaxed);
         return;
     }
     // a mode this build does not have (a newer version's) plays as the last one, without a reset per block
@@ -1040,6 +1056,7 @@ void FxProcessor::process (const FxSlot& slot, float* l, float* r, int n, const 
         case FxType::Shaper:     s.shaper (slot, l, r, n, c); break;
         case FxType::None:       break;
     }
+    shown.phase.store (slot.type == FxType::Shaper ? s.displayPhase : -1.f, std::memory_order_relaxed);
 
     bool finite = true;
     for (int i = 0; i < n && finite; ++i)

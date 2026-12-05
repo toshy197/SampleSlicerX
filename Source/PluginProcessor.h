@@ -79,6 +79,8 @@ public:
     bool internalPlayOn() const noexcept  { return value (ids::play) > 0.5f && ! hostTookOver.load(); }
     void toggleInternalPlay();            // the Play button and Space
 
+    const cs::FxDisplay& fxDisplay (int chain, int slot) const noexcept { return engine.fxDisplay (chain, slot); }
+
     cs::SharedProject shared;
     cs::Engine engine;
     cs::StretchWorker worker { shared };

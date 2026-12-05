@@ -140,10 +140,11 @@ std::vector<FxModeInfo> shaperModes()
     const std::array<FxParamInfo, kFxParams> p {{
         { "Rate", 0.73f, U::division },
         { "Depth", 1.0f, U::percent },
-        { "Smooth", 0.2f, U::ms, 0.f, 40.f },
-        { "Phase", 0.0f, U::percent },
-        off, off, off,
-        { "Mix", 1.0f, U::percent } }};
+        { nullptr, 0.2f, U::ms, 0.f, 40.f },           // Smooth (1.0-1.7): a fixed 2 ms now
+        { nullptr, 0.0f, U::percent },                 // Phase (1.0-1.7), gone
+        off, off,
+        { "Retrig", 0.0f, U::toggle },
+        { nullptr, 1.0f, U::percent } }};              // Mix: kept at 100 %, Depth does the work
     return { { "Pump", p }, { "Gate", p }, { "Ramp Up", p }, { "Ramp Down", p },
              { "Triangle", p }, { "Trance", p }, { "Custom", p } };
 }

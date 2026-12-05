@@ -21,6 +21,9 @@ public:
 
     Player player;
 
+    // What a slot's display shows (the shaper's phase); atomics, read on the message thread.
+    const FxDisplay& fxDisplay (int chain, int slot) const noexcept { return rack.display (chain, slot); }
+
 private:
     double sr = 44100.0;
     FxRack rack;

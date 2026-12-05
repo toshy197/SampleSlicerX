@@ -39,6 +39,7 @@ namespace delayp { enum { time, feedback, highCut, lowCut, flutter, duck, sync, 
 namespace reverbp { enum { decay, preDelay, damping, lowCut, width_, highCut, duck, mix, size, impulse }; }
 namespace distp { enum { drive, tone, bias_, output, mix = 7, jitter = 8 }; }
 namespace crushp { enum { bits, rate, tone, output }; }   // the Bitcrush mode; Mix and Jitter as distp
+namespace shaperp { enum { rate, depth, smooth_, phase_, retrig = 6, mix = 7 }; }   // Mix stays at 100 %, hidden
 
 // The transfer curve of a Distortion mode at a Drive knob value, x in -1..1 (before the DC filter).
 // Bitcrush (mode 5): the staircase of the Bits knob value.
@@ -58,6 +59,16 @@ FxSlot defaultSlot (FxType, int mode = 0, bool onSendBus = false);
 
 // Shaper curve of a preset mode (the last mode is "Custom" and uses FxSlot::points).
 const std::vector<ShapePoint>& shaperPreset (int mode);
+
+// The shaper's curve at x in 0..1: between points a and b, a.y + (b.y - a.y) * bend (t, a.curve),
+// bend (t, c) = t^(1 + 3c) for c >= 0, 1 - (1 - t)^(1 - 3c) below. Played by the DSP, drawn by the editor.
+float shapeAt (const std::vector<ShapePoint>&, float x) noexcept;
+
+// What an effect's display needs from the audio thread, written once per block.
+struct FxDisplay
+{
+    std::atomic<float> phase { -1.f };   // the shaper's place in its shape, 0..1; -1: not playing
+};
 
 struct FxContext
 {
@@ -81,9 +92,12 @@ public:
     // Leaves the buffer untouched when the slot is empty or off.
     void process (const FxSlot&, float* left, float* right, int numSamples, const FxContext&);
 
+    const FxDisplay& display() const noexcept    { return shown; }
+
 private:
     struct State;
     std::unique_ptr<State> state;
+    FxDisplay shown;
 };
 
 // Synthesised impulse responses for the convolution modes, shared by all slots.
@@ -118,6 +132,11 @@ public:
     // Runs one chain in place. Returns false if it holds no active effect. A chain that has gone
     // quiet is skipped until sound arrives again.
     bool process (int chain, const FxChain&, float* left, float* right, int numSamples, const FxContext&);
+
+    const FxDisplay& display (int chain, int slot) const noexcept
+    {
+        return slots[(size_t) juce::jlimit (0, kChains - 1, chain)][(size_t) juce::jlimit (0, kFxSlots - 1, slot)].display();
+    }
 
 private:
     ImpulseResponses irs;

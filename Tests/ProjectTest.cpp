@@ -728,6 +728,11 @@ static void testMigration()
     CHECK (crush.mode == 5 && std::abs ((16.f - 15.f * crush.p[crushp::bits]) - 9.f) < 1.0e-5f && crush.p[distp::jitter] == 0.f
                && fxValueText (crush, crushp::bits, crush.p[crushp::bits]) == "9.0 bit",
            "migration: a 1.7 bitcrush keeps its bit depth");
+
+    SharedProject f;   // 1.7: gain 1 + mix * (shape gain - 1); Depth x Mix at Mix 100 % is the same
+    const auto& shaper = loadOldSlot (f, "8,0,1,0.73,0.8,0.2,0,0,0,0,0.5");
+    CHECK (std::abs (shaper.p[shaperp::depth] - 0.4f) < 1.0e-6f && shaper.p[shaperp::mix] == 1.f && shaper.p[shaperp::retrig] == 0.f,
+           "migration: a 1.7 shaper with Mix 50 % loads as Depth x Mix and Mix 100 %");
 }
 
 // A save re-uses the encoded audio of loops that have not changed since the last one.

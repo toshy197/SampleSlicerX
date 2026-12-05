@@ -305,6 +305,20 @@ static void testEffectsThroughProcessor (const File& dir, const File& temp)
     const auto keyMaster = render ([] (Project& pr) { pr.chains[2].slots[0] = defaultSlot (FxType::Distortion); }, true);
     const auto keySent = render ([] (Project& pr) { for (auto& c : pr.pattern.cells) c.bus1 = true; }, true);
     std::printf ("keys: master effect %.4f, cells sent to bus 1 %.4f\n", difference (keyPlain, keyMaster), difference (keyPlain, keySent));
+
+    // the Effects tab reads the shaper's phase from the processor (1.8)
+    auto p = std::make_unique<ChopShopProcessor> (temp.getChildFile ("fx_settings"));
+    p->setPlayConfigDetails (0, 2, kSr, 256);
+    p->prepareToPlay (kSr, 256);
+    p->loadLoop (dir.getChildFile ("Perc/hits_a.wav"));
+    p->shared.edit ([] (Project& pr) { pr.chains[2].slots[1] = defaultSlot (FxType::Shaper); });
+    Head head;
+    p->setPlayHead (&head);
+    run (*p, (int) (0.5 * kSr), 256, &head);
+    p->setPlayHead (nullptr);
+    const float phase = p->fxDisplay (2, 1).phase.load();
+    CHECK (phase >= 0.f && phase < 1.f && p->fxDisplay (2, 0).phase.load() == -1.f,
+           "processor: the shaper's phase reaches the display");
 }
 
 // Drag to DAW renders from the lap the DAW is on, so Chance and the rest choose what played there,

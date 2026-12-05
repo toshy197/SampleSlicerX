@@ -523,6 +523,12 @@ static void migrateSlot (FxSlot& s, int fromVersion, int savedMode)
         if (s.mode == 5) s.p[crushp::bits] *= 14.f / 15.f;   // 16..2 bits became 16..1: the same depth plays
         s.p[distp::jitter] = 0.f;
     }
+    if (s.type == FxType::Shaper)       // gain 1 + mix * (shape - 1) is the same as Depth x Mix at Mix 100 %
+    {
+        s.p[shaperp::depth] *= s.p[shaperp::mix];
+        s.p[shaperp::mix] = 1.f;
+        s.p[shaperp::retrig] = 0.f;
+    }
 }
 
 bool SharedProject::fromValueTree (const juce::ValueTree& t)
