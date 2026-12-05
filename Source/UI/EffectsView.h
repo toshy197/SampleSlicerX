@@ -99,6 +99,266 @@ struct CurveEditor : juce::Component
 };
 
 //==============================================================================
+// The graphs of the 1.8 cards. Each reads its slot from `ctx.view` and is repainted by the card's refresh(),
+// that is only when the project changes; nothing here runs on a timer.
+
+// Gain in dB at f of a one-pole high-pass at `low` Hz and low-pass at `high` Hz (0: none), as the effects filter.
+inline float onePoleDb (float f, float low, float high)
+{
+    float g = 1.f;
+    if (low > 0.f)  { const float r = f / low;  g *= r / std::sqrt (1.f + r * r); }
+    if (high > 0.f) { const float r = f / high; g /= std::sqrt (1.f + r * r); }
+    return juce::Decibels::gainToDecibels (g, -60.f);
+}
+
+// A graph's field and the frequency axis, 20 Hz to 20 kHz, log; 0 dB under the text row at the top,
+// -24 dB at the bottom.
+struct FreqAxis
+{
+    static constexpr float kInset = 7.f;   // a handle at 20 Hz or 20 kHz stays inside the field
+    juce::Rectangle<float> r;
+    float xOf (float hz) const { return r.getX() + kInset + (r.getWidth() - 2.f * kInset) * std::log (juce::jlimit (20.f, 20000.f, hz) / 20.f) / std::log (1000.f); }
+    float hzAt (float x) const { return 20.f * std::pow (1000.f, juce::jlimit (0.f, 1.f, (x - r.getX() - kInset) / (r.getWidth() - 2.f * kInset))); }
+    float yOf (float db) const { return r.getY() + 18.f + (r.getHeight() - 21.f) * juce::jlimit (0.f, 1.f, -db / 24.f); }
+
+    void drawGrid (juce::Graphics& g) const
+    {
+        g.setColour (col::faint.withAlpha (0.5f));
+        for (float hz : { 100.f, 1000.f, 10000.f }) g.fillRect (xOf (hz), r.getY() + 1.f, 1.f, r.getHeight() - 2.f);
+    }
+    void drawResponse (juce::Graphics& g, float low, float high) const
+    {
+        juce::Path line;
+        for (float x = r.getX() + 2.f; x <= r.getRight() - 2.f; x += 2.f)
+        {
+            const float y = yOf (onePoleDb (hzAt (x), low, high));
+            if (x == r.getX() + 2.f) line.startNewSubPath (x, y); else line.lineTo (x, y);
+        }
+        auto area = line;
+        area.lineTo (r.getRight() - 2.f, r.getBottom() - 1.f);
+        area.lineTo (r.getX() + 2.f, r.getBottom() - 1.f);
+        area.closeSubPath();
+        g.setColour (col::accent.withAlpha (0.14f));
+        g.fillPath (area);
+        g.setColour (col::accent);
+        g.strokePath (line, juce::PathStrokeType (1.5f));
+    }
+};
+
+struct SlotGraph : juce::Component
+{
+    Context& ctx;
+    int chain = 0, slot = 0;
+    explicit SlotGraph (Context& c) : ctx (c) {}
+    const cs::FxSlot& fx() const { return ctx.view.chains[(size_t) chain].slots[(size_t) slot]; }
+    void setKnob (int index, float v, bool gesture)
+    {
+        const int c = chain, s = slot;
+        auto change = [c, s, index, v] (cs::Project& p) { p.chains[(size_t) c].slots[(size_t) s].p[(size_t) index] = juce::jlimit (0.f, 1.f, v); };
+        if (gesture) ctx.gestureEdit (change); else ctx.edit (change);
+        repaint();
+    }
+};
+
+// Delay's Tone and Reverb's Pre-EQ: the response of the low and high cut, a handle on each; the handles never cross.
+struct RangeGraph : SlotGraph
+{
+    int lowIndex = 0, highIndex = 0;        // the knobs of the two cuts
+    juce::Range<float> lowHz, highHz;       // their ranges, exponential
+    int dragging = -1;                      // 0 low, 1 high
+
+    using SlotGraph::SlotGraph;
+
+    static juce::String hzText (float hz)
+    {
+        if (hz < 999.5f)  return juce::String (juce::roundToInt (hz)) + " Hz";
+        if (hz < 9950.f)  return juce::String (hz / 1000.f, 1) + "k Hz";
+        return juce::String (juce::roundToInt (hz / 1000.f)) + "k Hz";
+    }
+    static float toHz (float v, juce::Range<float> r)  { return r.getStart() * std::pow (r.getEnd() / r.getStart(), v); }
+    static float toKnob (float hz, juce::Range<float> r) { return std::log (hz / r.getStart()) / std::log (r.getEnd() / r.getStart()); }
+    float lowCut() const  { return toHz (fx().p[(size_t) lowIndex], lowHz); }
+    float highCut() const { return toHz (fx().p[(size_t) highIndex], highHz); }
+    juce::String rangeText() const { return hzText (lowCut()) + " - " + hzText (highCut()); }
+    FreqAxis axis() const { return { getLocalBounds().toFloat() }; }
+    juce::Point<float> handle (bool high) const
+    {
+        const float f = high ? highCut() : lowCut();
+        return { axis().xOf (f), axis().yOf (onePoleDb (f, lowCut(), highCut())) };
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto a = axis();
+        rbox (g, a.r, col::field, col::line, 3.f);
+        a.drawGrid (g);
+        a.drawResponse (g, lowCut(), highCut());
+        for (int h = 0; h < 2; ++h)
+        {
+            const auto c = handle (h == 1);
+            g.setColour (dragging == h ? col::hot : col::text);
+            g.fillEllipse (juce::Rectangle<float> (7.f, 7.f).withCentre (c));
+            g.setColour (col::accent);
+            g.drawEllipse (juce::Rectangle<float> (7.f, 7.f).withCentre (c), 1.2f);
+        }
+        drawLabel (g, rangeText(), { 0, 2, getWidth() - 6, 12 }, col::soft, 9.f, juce::Justification::centredRight);
+    }
+
+    // the handle nearer the mouse; where they meet, the side the mouse is on
+    int handleAt (float x) const
+    {
+        const float lo = handle (false).x, hi = handle (true).x;
+        if (std::abs (hi - lo) < 1.f) return x >= hi ? 1 : 0;
+        return std::abs (x - hi) < std::abs (x - lo) ? 1 : 0;
+    }
+    void moveHandle (int h, float hz, bool gesture)
+    {
+        if (h == 0) setKnob (lowIndex,  toKnob (juce::jlimit (lowHz.getStart(), juce::jmin (lowHz.getEnd(), highCut()), hz), lowHz), gesture);
+        else        setKnob (highIndex, toKnob (juce::jlimit (juce::jmax (highHz.getStart(), lowCut()), highHz.getEnd(), hz), highHz), gesture);
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        ctx.beginGesture();
+        dragging = handleAt (e.position.x);
+        repaint();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (dragging >= 0) moveHandle (dragging, axis().hzAt (e.position.x), true);
+    }
+    void mouseUp (const juce::MouseEvent&) override { dragging = -1; repaint(); }
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        const int h = handleAt (e.position.x);
+        const int index = h == 0 ? lowIndex : highIndex;
+        moveHandle (h, toHz (cs::fxParam (fx(), index).def, h == 0 ? lowHz : highHz), false);
+    }
+};
+
+// Distortion: the transfer curve of the mode at the current Drive (Bitcrush: the staircase of its Bits),
+// with the straight line dotted behind it; or, on the Tone tab, the tone filter's response.
+struct DistortionGraph : SlotGraph
+{
+    bool showTone = false;
+    Btn curveTab, toneTab;
+
+    explicit DistortionGraph (Context& c) : SlotGraph (c)
+    {
+        for (auto* t : { &curveTab, &toneTab })
+        {
+            const bool tone = t == &toneTab;
+            t->look = Btn::Look::bare;
+            t->label = tone ? "Tone" : "Curve";
+            t->text (9.f, col::dim);
+            t->onClick = [this, tone] { showTone = tone; syncTabs(); repaint(); };
+            addAndMakeVisible (*t);
+        }
+        syncTabs();
+    }
+    void syncTabs()
+    {
+        curveTab.ink = showTone ? &col::dim : &col::text;
+        toneTab.ink = showTone ? &col::text : &col::dim;
+        curveTab.repaint();
+        toneTab.repaint();
+    }
+    bool crush() const { return fx().mode == cs::fxModeCount (cs::FxType::Distortion) - 1; }
+    float toneHz() const
+    {
+        const auto& pi = cs::fxParam (fx(), crush() ? cs::crushp::tone : cs::distp::tone);
+        return pi.lo * std::pow (pi.hi / pi.lo, fx().p[(size_t) (crush() ? cs::crushp::tone : cs::distp::tone)]);
+    }
+
+    void resized() override
+    {
+        toneTab.setBounds (getWidth() - 36, 1, 34, 14);
+        curveTab.setBounds (getWidth() - 76, 1, 40, 14);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        const auto r = getLocalBounds().toFloat();
+        rbox (g, r, col::field, col::line, 3.f);
+        if (showTone)
+        {
+            const FreqAxis a { r };
+            a.drawGrid (g);
+            a.drawResponse (g, 0.f, toneHz());
+            return;
+        }
+        const float cy = r.getCentreY(), half = r.getHeight() * 0.5f - 4.f;
+        const float x0 = r.getX() + 3.f, w = r.getWidth() - 6.f;
+        g.setColour (col::faint.withAlpha (0.5f));
+        g.fillRect (r.getCentreX(), r.getY() + 1.f, 1.f, r.getHeight() - 2.f);
+        g.fillRect (r.getX() + 1.f, cy, r.getWidth() - 2.f, 1.f);
+        // the straight line, dotted
+        g.setColour (col::faint);
+        for (float t = 0.f; t <= 1.f; t += 0.025f)
+            g.fillRect (x0 + w * t, cy + half - 2.f * half * t, 1.5f, 1.5f);
+        const int mode = fx().mode;
+        const float drive = fx().p[(size_t) (crush() ? cs::crushp::bits : cs::distp::drive)];
+        juce::Path curve;
+        const int n = (int) w;
+        for (int i = 0; i < n; ++i)
+        {
+            const float in = -1.f + 2.f * ((float) i + 0.5f) / (float) n;   // never exactly 0
+            const float out = juce::jlimit (-1.f, 1.f, cs::distortionCurve (mode, drive, in));
+            const juce::Point<float> p (x0 + (float) i + 0.5f, cy - out * half);
+            if (i == 0) curve.startNewSubPath (p); else curve.lineTo (p);
+        }
+        g.setColour (col::accent);
+        g.strokePath (curve, juce::PathStrokeType (1.5f));
+        if (toneTab.isVisible()) rbox (g, { r.getRight() - 78.f, 2.f, 75.f, 13.f }, col::field, juce::Colours::transparentBlack, 2.f);   // under the tabs
+    }
+};
+
+// Convolve's impulse responses: five rows of six; click chooses, the wheel scrolls.
+struct ImpulseList : SlotGraph
+{
+    static constexpr int kRows = 5, kCount = 6, kRowH = 14;
+    int first = 0;
+
+    using SlotGraph::SlotGraph;
+
+    int rowsShown() const { return kRows; }
+    // scroll so the chosen impulse is in view
+    void reveal()
+    {
+        const int chosen = cs::impulseIndex (fx().p[cs::reverbp::impulse]);
+        first = juce::jlimit (0, kCount - kRows, juce::jlimit (chosen - kRows + 1, chosen, first));
+    }
+    juce::Rectangle<int> rowArea (int row) const { return { 0, row * kRowH, getWidth(), kRowH }; }
+
+    void paint (juce::Graphics& g) override
+    {
+        rbox (g, getLocalBounds().toFloat(), col::field, col::line, 3.f);
+        const int chosen = cs::impulseIndex (fx().p[cs::reverbp::impulse]);
+        for (int row = 0; row < kRows; ++row)
+        {
+            const int index = first + row;
+            const auto a = rowArea (row);
+            if (index == chosen) rbox (g, a.reduced (2, 1).toFloat(), col::chosen, juce::Colours::transparentBlack, 2.f);
+            drawLabel (g, cs::impulseName (index), a.withTrimmedLeft (8), index == chosen ? col::text : col::soft, 9.5f);
+        }
+        // where the five rows sit in the six
+        const float h = (float) getHeight() - 4.f;
+        g.setColour (col::faint);
+        g.fillRoundedRectangle ((float) getWidth() - 4.f, 2.f + h * (float) first / kCount, 2.f, h * (float) kRows / kCount, 1.f);
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        const int row = e.y / kRowH;
+        if (row < 0 || row >= kRows || ! getLocalBounds().contains (e.getPosition())) return;
+        setKnob (cs::reverbp::impulse, cs::impulseValue (first + row), false);
+    }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+    {
+        if (w.deltaY == 0.f) return;
+        first = juce::jlimit (0, kCount - kRows, first + (w.deltaY < 0.f ? 1 : -1));
+        repaint();
+    }
+};
+
+//==============================================================================
 // Where each parameter sits on a card (1.8, the original's layout): rings in the knob row, small sliders
 // above it, and the button in the header. A parameter the slot's mode leaves unnamed is not shown;
 // the cuts of Delay and Reverb are handles on their graphs (Task 9), the rest of the parameters have no control.
@@ -142,11 +402,14 @@ struct FxSlotView : juce::Component
     std::array<Btn, cs::kFxTypes - 1> picks;      // every effect but None
     std::array<Drag, cs::kFxParams> knobs;
     CurveEditor curve;
+    RangeGraph range;
+    DistortionGraph shape;
+    ImpulseList impulses;
     bool picking = false;
 
     static constexpr int kHeadY = 7, kHeadH = 20;
 
-    FxSlotView (Context& c, int& chainRef, int index) : ctx (c), chain (chainRef), slot (index), curve (c)
+    FxSlotView (Context& c, int& chainRef, int index) : ctx (c), chain (chainRef), slot (index), curve (c), range (c), shape (c), impulses (c)
     {
         power.look = Btn::Look::bare;
         power.icon = [this] (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour)
@@ -236,6 +499,9 @@ struct FxSlotView : juce::Component
         for (auto* b : { &power, &title, &modePrev, &modeName, &modeNext, &button, &close })
             addChildComponent (b);
         addChildComponent (curve);
+        addChildComponent (range);
+        addChildComponent (shape);
+        addChildComponent (impulses);
     }
 
     const cs::FxSlot& fx() const { return ctx.view.chains[(size_t) chain].slots[(size_t) slot]; }
@@ -376,6 +642,26 @@ struct FxSlotView : juce::Component
         curve.slot = slot;
         curve.setVisible (f.type == cs::FxType::Shaper);
         curve.repaint();
+        for (SlotGraph* graph : { (SlotGraph*) &range, (SlotGraph*) &shape, (SlotGraph*) &impulses })
+        {
+            graph->chain = chain;
+            graph->slot = slot;
+        }
+        const bool delay = f.type == cs::FxType::Delay, reverb = f.type == cs::FxType::Reverb;
+        if (delay || reverb)
+        {
+            range.lowIndex = delay ? cs::delayp::lowCut : cs::reverbp::lowCut;
+            range.highIndex = delay ? cs::delayp::highCut : cs::reverbp::highCut;
+            const auto& lo = cs::fxParam (f, range.lowIndex);
+            const auto& hi = cs::fxParam (f, range.highIndex);
+            range.lowHz = { lo.lo, lo.hi };
+            range.highHz = { hi.lo, hi.hi };
+        }
+        range.setVisible (delay || reverb);
+        shape.setVisible (f.type == cs::FxType::Distortion);
+        impulses.setVisible (reverb && cs::fxParam (f, cs::reverbp::impulse).name != nullptr);
+        if (impulses.isVisible()) impulses.reveal();
+        for (auto* graph : { (juce::Component*) &range, (juce::Component*) &shape, (juce::Component*) &impulses }) graph->repaint();
         for (auto* b : { &power, &title, &modePrev, &modeName, &modeNext, &button, &close }) b->repaint();
         repaint();
     }
@@ -402,6 +688,9 @@ struct FxSlotView : juce::Component
     void resized() override
     {
         curve.setBounds (graphArea());
+        range.setBounds (graphArea());
+        shape.setBounds (graphArea());
+        impulses.setBounds (147, 99, 118, ImpulseList::kRows * ImpulseList::kRowH);
         for (int i = 0; i < (int) picks.size(); ++i)
             picks[(size_t) i].setBounds (10 + 132 * (i % 2), 40 + 31 * (i / 2), 126, 25);
         refresh();

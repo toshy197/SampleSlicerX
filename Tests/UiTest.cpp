@@ -1194,6 +1194,172 @@ int main (int argc, char** argv)
             CHECK (now().type == FxType::Reverb, "and undo brings it back");
             card.chooseType (FxType::None);
         }
+
+        // 1.8: the graphs. Delay's Tone and Reverb's Pre-EQ: two handles set the cuts and never cross
+        {
+            auto& card = *fx.slots[0];
+            auto now = [&view] () -> const cs::FxSlot& { return view.chains[2].slots[0]; };
+            auto hzOf = [&now] (int i) { const auto& pi = fxParam (now(), i); return pi.lo * std::pow (pi.hi / pi.lo, now().p[(size_t) i]); };
+            CHECK (ui::RangeGraph::hzText (150.f) == "150 Hz" && ui::RangeGraph::hzText (3000.f) == "3.0k Hz"
+                       && ui::RangeGraph::hzText (20000.f) == "20k Hz",
+                   "frequencies read 150 Hz, 3.0k Hz, 20k Hz");
+            card.chooseType (FxType::Delay);
+            auto& g = card.range;
+            CHECK (g.isVisible() && g.getBounds() == card.graphArea() && g.lowIndex == delayp::lowCut && g.highIndex == delayp::highCut
+                       && g.lowHz == juce::Range<float> (20.f, 4000.f) && g.highHz == juce::Range<float> (200.f, 20000.f),
+                   "Delay shows its Tone graph");
+            CHECK (g.rangeText() == ui::RangeGraph::hzText (hzOf (delayp::lowCut)) + " - " + ui::RangeGraph::hzText (hzOf (delayp::highCut)),
+                   "the graph's text reads the cuts");
+            const float low0 = now().p[delayp::lowCut];
+            drag (g, g.handle (false), g.handle (false) - juce::Point<float> (20.f, 0.f));
+            CHECK (now().p[delayp::lowCut] < low0, "dragging the low handle left lowers Low Cut");
+            CHECK (g.rangeText() == ui::RangeGraph::hzText (hzOf (delayp::lowCut)) + " - " + ui::RangeGraph::hzText (hzOf (delayp::highCut)),
+                   "and the text follows");
+            drag (g, g.handle (false), g.handle (true) + juce::Point<float> (80.f, 0.f));
+            CHECK (hzOf (delayp::lowCut) <= hzOf (delayp::highCut) * 1.001f, "the low handle stops at the high one");
+            root.ctx.edit ([] (cs::Project& p) { p.chains[2].slots[0].p[delayp::lowCut] = 0.15f; });
+            card.refresh();
+            drag (g, g.handle (true), { 1.f, g.handle (true).y });
+            CHECK (hzOf (delayp::highCut) >= hzOf (delayp::lowCut) * 0.999f, "the high handle stops at the low one");
+            doubleClick (g, g.handle (true));
+            CHECK (std::abs (now().p[delayp::highCut] - fxInfo (FxType::Delay, 0).params[delayp::highCut].def) < 1e-6f,
+                   "double-click resets a handle");
+
+            // the same drags at 75 % and 300 % (Review Focus 5)
+            for (int size : { 3, 12 })
+            {
+                editor->setSize (ui::kWidth * size / 4, ui::kHeight * size / 4);
+                const float before = now().p[delayp::lowCut];
+                drag (g, g.handle (false), g.handle (false) + juce::Point<float> (15.f, 0.f));
+                CHECK (now().p[delayp::lowCut] > before, ("the low handle drags at " + juce::String (size * 25) + " %").toRawUTF8());
+            }
+            editor->setSize (ui::kWidth, ui::kHeight);
+
+            card.chooseType (FxType::Reverb);
+            CHECK (card.range.isVisible() && card.range.lowIndex == reverbp::lowCut && card.range.highIndex == reverbp::highCut
+                       && ! card.impulses.isVisible(),
+                   "Reverb shows its Pre-EQ graph");
+            card.chooseMode (3);
+            auto& list = card.impulses;
+            CHECK (card.range.isVisible() && list.isVisible() && list.rowsShown() == 5, "Convolve: the Pre-EQ graph and five impulse rows");
+            click (list, list.rowArea (2).toFloat().getCentre());
+            CHECK (impulseIndex (now().p[reverbp::impulse]) == 2, "clicking a row chooses that impulse");
+            juce::MouseWheelDetails down {};
+            down.deltaY = -0.1f;
+            list.mouseWheelMove (mouse (list, { 10.f, 10.f }, { 10.f, 10.f }, {}), down);
+            CHECK (list.first == 1, "the wheel scrolls the list");
+            list.mouseWheelMove (mouse (list, { 10.f, 10.f }, { 10.f, 10.f }, {}), down);
+            CHECK (list.first == 1, "no further than the last row");
+            click (list, list.rowArea (4).toFloat().getCentre());
+            CHECK (impulseIndex (now().p[reverbp::impulse]) == 5, "the last row is Cathedral");
+
+            // Distortion: Curve and Tone tabs; Bitcrush draws its staircase
+            card.chooseType (FxType::Distortion);
+            auto& d = card.shape;
+            CHECK (d.isVisible() && ! d.showTone && ! card.range.isVisible(), "Distortion shows its curve");
+            click (d.toneTab);
+            CHECK (d.showTone, "the Tone tab shows the tone filter");
+            click (d.curveTab);
+            CHECK (! d.showTone, "and Curve the curve");
+            card.chooseMode (5);
+            auto levels = [&] (float bits)
+            {
+                root.ctx.edit ([bits] (cs::Project& p) { p.chains[2].slots[0].p[crushp::bits] = (16.f - bits) / 15.f; });
+                card.refresh();
+                d.curveTab.setVisible (false);   // their text lies over the top steps
+                d.toneTab.setVisible (false);
+                const auto image = d.createComponentSnapshot (d.getLocalBounds(), true, 1.f);
+                d.curveTab.setVisible (true);
+                d.toneTab.setVisible (true);
+                // at least half covered by the curve: the colour lies over halfway from the field to the accent
+                auto accentish = [] (juce::Colour c)
+                {
+                    const auto a = ui::col::accent, f = ui::col::field;
+                    const float d[] { (float) a.getRed() - f.getRed(), (float) a.getGreen() - f.getGreen(), (float) a.getBlue() - f.getBlue() };
+                    const float e[] { (float) c.getRed() - f.getRed(), (float) c.getGreen() - f.getGreen(), (float) c.getBlue() - f.getBlue() };
+                    const float along = (d[0] * e[0] + d[1] * e[1] + d[2] * e[2]) / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                    float off = 0.f;
+                    for (int k = 0; k < 3; ++k) off += std::abs (e[k] - along * d[k]);
+                    return along >= 0.5f && off < 40.f;
+                };
+                // a level is a run of at least 4 columns whose curve is at most 3 px tall, at one height
+                std::vector<float> levelRows;
+                float runRow = -100.f;
+                int run = 0;
+                for (int x = 4; x < image.getWidth() - 4; ++x)
+                {
+                    int top = -1, bottom = -1;
+                    for (int y = 0; y < image.getHeight(); ++y)
+                        if (accentish (image.getPixelAt (x, y))) { if (top < 0) top = y; bottom = y; }
+                    const float row = top >= 0 && bottom - top <= 3 ? 0.5f * (float) (top + bottom) : -100.f;
+                    run = row > 0.f && std::abs (row - runRow) <= 1.f ? run + 1 : (row > 0.f ? 1 : 0);
+                    runRow = row;
+                    if (run == 4) levelRows.push_back (row);
+                }
+                std::sort (levelRows.begin(), levelRows.end());
+                int count = 0;
+                for (size_t i = 0; i < levelRows.size(); ++i)
+                    if (i == 0 || levelRows[i] - levelRows[i - 1] > 1.5f) ++count;
+                return count;
+            };
+            const int at3 = levels (3.f), at2 = levels (2.f);
+            std::printf ("  bitcrush staircase: %d levels at 3 bit, %d at 2 bit\n", at3, at2);
+            CHECK (at3 == 8 && at2 == 4, "the staircase has 2^bits levels (2^(bits-1) each side of zero)");
+
+            // paint time: each graph and the whole card, Release budget 1 ms
+            double worst = 0.0;
+            juce::Image canvas (juce::Image::ARGB, card.getWidth(), card.getHeight(), true, juce::SoftwareImageType());   // as the editor's paint timing
+            auto timeOf = [&canvas] (juce::Component& c)
+            {
+                constexpr int runs = 30;
+                const juce::ScopedValueSetter<bool> plain (ui::recordOverflow, false);   // the product does not measure its labels
+                const auto t0 = juce::Time::getHighResolutionTicks();
+                for (int i = 0; i < runs; ++i)
+                {
+                    juce::Graphics gr (canvas);
+                    c.paintEntireComponent (gr, false);
+                }
+                return juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1000.0 / runs;
+            };
+            const std::pair<FxType, int> cards[] { { FxType::Delay, 0 }, { FxType::Delay, 1 }, { FxType::Reverb, 0 }, { FxType::Reverb, 3 },
+                                                   { FxType::Distortion, 0 }, { FxType::Distortion, 5 }, { FxType::Shaper, 0 } };
+            for (auto [t, m] : cards)
+            {
+                card.chooseType (t);
+                card.chooseMode (m);
+                juce::Component* graph = card.range.isVisible() ? (juce::Component*) &card.range
+                                       : card.shape.isVisible() ? (juce::Component*) &card.shape : (juce::Component*) &card.curve;
+                const double graphMs = timeOf (*graph), cardMs = timeOf (card);
+                worst = std::max (worst, cardMs);
+                std::printf ("  paint %-10s %-9s graph %.3f ms, card %.3f ms\n", fxName (t), fxInfo (t, m).name, graphMs, cardMs);
+            }
+            CHECK (worst < 1.0, "a whole card paints in under 1 ms");
+
+            // every mode of the three, on the design's theme and the default one, for the owner
+            if (shots != File())
+                for (const char* theme : { "Original", "Fuji morning" })
+                {
+                    editor->setTheme (theme);
+                    std::vector<std::pair<FxType, int>> all;
+                    for (auto t : { FxType::Delay, FxType::Reverb, FxType::Distortion })
+                        for (int m = 0; m < fxModeCount (t); ++m) all.push_back ({ t, m });
+                    juce::Image sheet (juce::Image::ARGB, 4 * (card.getWidth() + 8), ((int) all.size() + 3) / 4 * (card.getHeight() + 8), true);
+                    {
+                        juce::Graphics sg (sheet);   // drawn when it goes out of scope
+                        sg.fillAll (ui::col::lower);
+                        for (size_t i = 0; i < all.size(); ++i)
+                        {
+                            card.chooseType (all[i].first);
+                            card.chooseMode (all[i].second);
+                            sg.drawImageAt (card.createComponentSnapshot (card.getLocalBounds(), true, 1.f),
+                                            (int) (i % 4) * (card.getWidth() + 8), (int) (i / 4) * (card.getHeight() + 8));
+                        }
+                    }
+                    writeImage (sheet, juce::String ("13b_effect_cards_") + juce::String (theme).replaceCharacter (' ', '_'));
+                }
+            editor->setTheme ("Original");
+            card.chooseType (FxType::None);
+        }
         fx.slots[0]->chooseType (FxType::Dynamics);
         fx.slots[1]->chooseType (FxType::Filter);
         fx.slots[2]->chooseType (FxType::Shaper);
