@@ -242,6 +242,7 @@ static void testEngine()
     wild.rndPitch = 0.3f;
     auto heavy = all;                                    // plus the longest convolution on top
     heavy.chains[2].slots[3] = defaultSlot (FxType::Reverb, fxModeCount (FxType::Reverb) - 1);
+    heavy.chains[2].slots[3].p[reverbp::impulse] = impulseValue (ImpulseResponses::kCount - 1);   // Cathedral
     const auto started = juce::Time::getMillisecondCounterHiRes();
     fresh (heavy, wild, 4 * bar, 512);
     const double load = (juce::Time::getMillisecondCounterHiRes() - started) / (4.0 * bar / kTestSr * 10.0);
@@ -666,6 +667,137 @@ static void testDelay()
            "tape: Drop dips the echoes and repeats");
 }
 
+// Reverb, 1.8: our own FDN with Size and Decay apart, a Pre-EQ high cut, Duck, Convolve with a list.
+static Buffer reverbImpulse (FxProcessor& fx, FxSlot slot, double seconds)
+{
+    slot.p[kMixParam] = 1.f;
+    Buffer b (2, (int) (seconds * kTestSr));
+    b.clear();
+    b.setSample (0, 0, 1.f);
+    b.setSample (1, 0, 1.f);
+    runFrom (fx, slot, b, 0);
+    return b;
+}
+
+// T30 from the backward-integrated energy (Schroeder), in seconds.
+static double rt60 (const Buffer& b)
+{
+    const int n = b.getNumSamples();
+    std::vector<double> tail ((size_t) n + 1, 0.0);
+    for (int i = n - 1; i >= 0; --i)
+        tail[(size_t) i] = tail[(size_t) i + 1] + (double) b.getSample (0, i) * b.getSample (0, i) + (double) b.getSample (1, i) * b.getSample (1, i);
+    int t5 = -1, t35 = -1;
+    for (int i = 0; i < n && t35 < 0; ++i)
+    {
+        const double db = 10.0 * std::log10 (juce::jmax (1.0e-30, tail[(size_t) i] / tail[0]));
+        if (t5 < 0 && db <= -5.0) t5 = i;
+        if (db <= -35.0) t35 = i;
+    }
+    return t5 < 0 || t35 < 0 ? (double) n / kTestSr * 2.0 : 2.0 * (t35 - t5) / kTestSr;
+}
+
+static double rmsDb (const Buffer& b, int from, int count)
+{
+    return juce::Decibels::gainToDecibels (juce::jmax (b.getRMSLevel (0, from, count), b.getRMSLevel (1, from, count)), -200.f);
+}
+
+static void testReverb()
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    FxProcessor fx;
+    fx.prepare (kTestSr, irs);
+    const auto hall = defaultSlot (FxType::Reverb, 0);
+
+    {   // CPU of one Hall on 10 s of noise, for status.md
+        auto slot = hall;
+        slot.p[kMixParam] = 1.f;
+        Buffer b (2, (int) (10 * kTestSr));
+        juce::Random rng (3);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, 0.2f * (rng.nextFloat() * 2.f - 1.f));
+        const auto started = juce::Time::getMillisecondCounterHiRes();
+        runFrom (fx, slot, b, 0);
+        const double load = (juce::Time::getMillisecondCounterHiRes() - started) / (10.0 * 10.0);
+        std::printf ("reverb Hall: %.2f %% of one core, wet RMS %.3f from noise at 0.115\n", load, b.getRMSLevel (0, 0, b.getNumSamples()));
+    }
+
+    auto at = [&] (float decay, float size)
+    {
+        auto s = hall;
+        s.p[reverbp::decay] = decay;
+        s.p[reverbp::size] = size;
+        s.p[reverbp::damping] = 0.f;
+        return reverbImpulse (fx, s, 14.0);
+    };
+    const double shortTail = rt60 (at (0.2f, 0.5f)), longTail = rt60 (at (0.8f, 0.5f));
+    const auto small = at (0.5f, 0.1f), large = at (0.5f, 0.9f);
+    const double smallT = rt60 (small), largeT = rt60 (large);
+    const int early = (int) (0.05 * kTestSr);
+    const double earlyDiff = std::abs (rmsDb (small, 0, early) - rmsDb (large, 0, early));
+    std::printf ("reverb: RT60 %.2f s at Decay 0.2, %.2f s at 0.8; Size 0.1 %.2f s, 0.9 %.2f s, first 50 ms differ %.1f dB\n",
+                 shortTail, longTail, smallT, largeT, earlyDiff);
+    CHECK (longTail > 2.0 * shortTail, "reverb: Decay sets the decay time");
+    CHECK (juce::jmax (smallT, largeT) < 1.5 * juce::jmin (smallT, largeT) && earlyDiff >= 3.0,
+           "reverb: Size changes the sound, not only the length");
+
+    bool playsAll = true;
+    std::vector<Buffer> tails;
+    for (int ir = 0; ir < ImpulseResponses::kCount; ++ir)
+    {
+        auto s = defaultSlot (FxType::Reverb, 3);
+        s.p[reverbp::impulse] = impulseValue (ir);
+        playsAll = playsAll && impulseIndex (s.p[reverbp::impulse]) == ir;
+        tails.push_back (reverbImpulse (fx, s, 3.0));
+        playsAll = playsAll && finite (tails.back()) && tails.back().getMagnitude (0, tails.back().getNumSamples()) > 1.0e-3f;
+        for (int k = 0; k + 1 < (int) tails.size(); ++k)
+            playsAll = playsAll && difference (tails[(size_t) k], tails.back()) > 1.0e-3f;
+    }
+    CHECK (playsAll && juce::String (impulseName (2)) == "Spring" && juce::String (fxInfo (FxType::Reverb, 3).name) == "Convolve",
+           "convolve: each impulse plays");
+
+    auto noiseThrough = [&] (float highCut)
+    {
+        auto s = hall;
+        s.p[reverbp::highCut] = highCut;
+        s.p[kMixParam] = 1.f;
+        Buffer b (2, (int) (2 * kTestSr));
+        juce::Random rng (4);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, i < kTestSr ? 0.2f * (rng.nextFloat() * 2.f - 1.f) : 0.f);
+        runFrom (fx, s, b, 0);
+        double top = 0.0, all = 0.0;   // energy of the first difference against the whole
+        for (int i = 1; i < b.getNumSamples(); ++i)
+        {
+            const double d = b.getSample (0, i) - b.getSample (0, i - 1);
+            top += d * d;
+            all += (double) b.getSample (0, i) * b.getSample (0, i);
+        }
+        return top / juce::jmax (1.0e-30, all);
+    };
+    CHECK (noiseThrough (0.f) < 0.5 * noiseThrough (1.f), "reverb: High cut takes the top off");
+
+    auto tailUnder = [&] (float duck)
+    {
+        auto s = hall;
+        s.p[reverbp::duck] = duck;
+        s.p[kMixParam] = 1.f;
+        Buffer b (2, (int) (2 * kTestSr));
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                b.setSample (c, i, i < kTestSr ? 0.3f * (float) std::sin (kTwoPi * 220.0 * i / kTestSr) : 0.f);
+        runFrom (fx, s, b, 0);
+        return rmsDb (b, (int) (0.5 * kTestSr), (int) (0.4 * kTestSr));
+    };
+    CHECK (tailUnder (1.f) < tailUnder (0.f) - 6.0, "reverb: Duck lowers the tail under input");
+
+    auto shimmer = defaultSlot (FxType::Reverb, 2);
+    shimmer.p[reverbp::decay] = 1.f;
+    const auto ring = reverbImpulse (fx, shimmer, 40.0);
+    CHECK (ring.getMagnitude ((int) (38 * kTestSr), (int) (2 * kTestSr)) < 0.01f * ring.getMagnitude (0, (int) (2 * kTestSr)),
+           "reverb: Shimmer at the longest Decay still fades");
+}
+
 // Free modes read their knob in Hz; Sync modes as a note value.
 static void testFreeKnobLabels()
 {
@@ -690,6 +822,7 @@ int main()
     testSlotsIndependent();
     testFreeKnobLabels();
     testDelay();
+    testReverb();
     testIdleCost();
     CHECK (allocations == 0, "no C++ allocations while processing");
     return testResult();

@@ -712,6 +712,16 @@ static void testMigration()
     CHECK (d.p[delayp::sync] == 1.f && std::abs (d.p[delayp::noise] - 0.3f) < 1.0e-6f && d.p[delayp::drop] == 0.f
                && d.p[delayp::time] == 0.64f && d.p[delayp::duck] == 0.2f && d.p[delayp::mix] == 0.3f,
            "migration: a 1.7 delay loads with Sync on, Noise 30 %, Drop 0");
+
+    SharedProject b;
+    const auto& spring = loadOldSlot (b, "2,5,1,0.6,0.1,0.4,0.2,1,0.5,0.5,0.3");
+    CHECK (spring.mode == 3 && impulseIndex (spring.p[reverbp::impulse]) == 2 && spring.p[reverbp::preDelay] == 0.1f,
+           "migration: a 1.7 Conv Spring loads as Convolve with the Spring impulse");
+    SharedProject c;
+    const auto& hall = loadOldSlot (c, "2,0,1,0.7,0.1,0.4,0.2,1,0.5,0.5,0.3");
+    CHECK (hall.mode == 0 && hall.p[reverbp::decay] == 0.7f && hall.p[reverbp::size] == 0.5f && hall.p[reverbp::highCut] == 1.f
+               && hall.p[reverbp::duck] == 0.f && hall.p[reverbp::mix] == 0.3f,
+           "migration: a 1.7 Hall keeps Decay, gets Size 50 % and High cut 20 kHz");
 }
 
 // A save re-uses the encoded audio of loops that have not changed since the last one.

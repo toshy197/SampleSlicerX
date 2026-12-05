@@ -498,7 +498,7 @@ juce::ValueTree SharedProject::toValueTree() const
 }
 
 // Brings a slot saved by an older version to what its knobs mean now. Version 2 is 1.0-1.7, 3 is 1.8.
-static void migrateSlot (FxSlot& s, int fromVersion)
+static void migrateSlot (FxSlot& s, int fromVersion, int savedMode)
 {
     if (fromVersion >= 3) return;
     if (s.type == FxType::Delay)
@@ -506,6 +506,17 @@ static void migrateSlot (FxSlot& s, int fromVersion)
         s.p[delayp::sync] = 1.f;        // 1.0-1.7 delays always followed the tempo
         s.p[delayp::noise] = 0.3f;      // the tape hiss they had
         s.p[delayp::drop] = 0.f;
+    }
+    if (s.type == FxType::Reverb)
+    {
+        if (savedMode >= 3)             // Conv Room .. Conv Cathedral became Convolve with a list
+        {
+            s.mode = 3;
+            s.p[reverbp::impulse] = impulseValue (savedMode - 3);
+        }
+        s.p[reverbp::size] = 0.5f;
+        s.p[reverbp::highCut] = 1.f;    // index 5 held Shimmer's amount
+        s.p[reverbp::duck] = 0.f;
     }
 }
 
@@ -648,7 +659,8 @@ bool SharedProject::fromValueTree (const juce::ValueTree& t)
                 if (f.size() < 3 + 8) continue;               // 1.0-1.7 saved 8 knobs, 1.8 saves 12
                 auto& s = chain.slots[(size_t) i];
                 s.type = (FxType) juce::jlimit (0, (int) FxType::Shaper, f[0].getIntValue());
-                s.mode = juce::jlimit (0, fxModeCount (s.type) - 1, f[1].getIntValue());
+                const int savedMode = f[1].getIntValue();
+                s.mode = juce::jlimit (0, fxModeCount (s.type) - 1, savedMode);
                 s.on = f[2].getIntValue() != 0;
                 const int saved = juce::jmin (f.size() - 3, kFxParams);
                 for (int k = 0; k < kFxParams; ++k)
@@ -663,7 +675,7 @@ bool SharedProject::fromValueTree (const juce::ValueTree& t)
                                           juce::jlimit (0.f, 1.f, xy[1].getFloatValue()),
                                           xy.size() > 2 ? juce::jlimit (-1.f, 1.f, xy[2].getFloatValue()) : 0.f });
                 }
-                migrateSlot (s, version);
+                migrateSlot (s, version, savedMode);
             }
         }
     }

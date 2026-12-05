@@ -28,21 +28,23 @@ std::vector<FxModeInfo> delayModes()
 
 std::vector<FxModeInfo> reverbModes()
 {
+    // A knob without a name is not shown in that mode; its default still applies when the mode changes.
     const std::array<FxParamInfo, kFxParams> p {{
         { "Decay", 0.6f, U::percent },
-        { "Pre-delay", 0.1f, U::ms, 0.f, 200.f },
+        { nullptr, 0.1f, U::ms, 0.f, 200.f },          // Pre-delay: Convolve only
         { "Damping", 0.4f, U::percent },
         { "Low Cut", 0.2f, U::hz, 20.f, 1000.f },
-        { "Width", 1.0f, U::percent },
-        off, off,
-        { "Mix", 0.3f, U::percent } }};
-    auto shimmer = p;
-    shimmer[5] = { "Shimmer", 0.5f, U::percent };
+        { nullptr, 1.0f },                             // Width (1.0-1.7), gone
+        { "High Cut", 1.0f, U::hz, 1000.f, 20000.f },
+        { "Duck", 0.0f, U::percent },
+        { "Mix", 0.3f, U::percent },
+        { "Size", 0.5f, U::percent },
+        { nullptr, 0.0f, U::impulse } }};
     auto conv = p;
-    conv[0] = conv[2] = off;
-    return { { "Hall", p }, { "Plate", p }, { "Shimmer", shimmer },
-             { "Conv Room", conv }, { "Conv Chamber", conv }, { "Conv Spring", conv },
-             { "Conv Gated", conv }, { "Conv Reverse", conv }, { "Conv Cathedral", conv } };
+    conv[reverbp::decay].name = conv[reverbp::damping].name = conv[reverbp::size].name = nullptr;
+    conv[reverbp::preDelay].name = "Pre-delay";
+    conv[reverbp::impulse].name = "Impulse";
+    return { { "Hall", p }, { "Plate", p }, { "Shimmer", p }, { "Convolve", conv } };
 }
 
 std::vector<FxModeInfo> dynamicsModes()
@@ -214,6 +216,7 @@ static juce::String valueText (const FxParamInfo& i, float v)
         case FxUnit::ratio:    return juce::String (lin, 1) + ":1";
         case FxUnit::toggle:   return v >= 0.5f ? "On" : "Off";
         case FxUnit::bits:     return juce::String (juce::roundToInt (lin)) + " bit";
+        case FxUnit::impulse:  return impulseName (impulseIndex (v));
         case FxUnit::msExpo:
         {
             const float ms = i.lo * std::pow (i.hi / i.lo, v);
@@ -228,6 +231,15 @@ juce::String fxValueText (FxType t, int mode, int param, float v)
 {
     return valueText (fxInfo (t, mode).params[(size_t) juce::jlimit (0, kFxParams - 1, param)], v);
 }
+
+const char* impulseName (int index)
+{
+    static const char* names[] { "Room", "Chamber", "Spring", "Gated", "Reverse", "Cathedral" };
+    return names[juce::jlimit (0, 5, index)];
+}
+
+int impulseIndex (float value) noexcept { return juce::jlimit (0, 5, juce::roundToInt (value * 5.f)); }
+float impulseValue (int index) noexcept { return (float) juce::jlimit (0, 5, index) / 5.f; }
 
 const FxParamInfo& fxParam (const FxSlot& s, int index)
 {

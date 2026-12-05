@@ -116,6 +116,100 @@ struct Detector
         return env;
     }
 };
+
+// The Hall, Plate and Shimmer reverb (1.8): all-pass input diffusion, then 8 delay lines with a
+// Householder feedback matrix and a one-pole damping filter in each. Size scales the lines'
+// lengths; the feedback is set from the decay time for every length, so Size alone does not set
+// the decay. All memory is allocated in prepare().
+struct Fdn
+{
+    static constexpr int kLines = 8, kDiffusers = 4;
+    static constexpr double kPrimes[kLines] { 1031, 1327, 1523, 1801, 2053, 2381, 2713, 3089 };   // at 44.1 kHz
+    static constexpr double kAllpass[kDiffusers] { 142, 107, 379, 277 };
+
+    std::vector<float> line[kLines];
+    std::vector<float> ap[2][kDiffusers];
+    int pos[kLines] {}, apPos[2][kDiffusers] {};
+    float len[kLines] {}, target[kLines] {}, gain[kLines] {}, damp[kLines] {};
+    float glide = 0.f;
+    double sr = 44100.0;
+    bool started = false;
+
+    void prepare (double rate)
+    {
+        sr = rate;
+        const double scale = sr / 44100.0;
+        for (int k = 0; k < kLines; ++k)
+            line[k].assign ((size_t) (kPrimes[k] * scale) + 4, 0.f);
+        for (int c = 0; c < 2; ++c)
+            for (int k = 0; k < kDiffusers; ++k)
+                ap[c][k].assign ((size_t) juce::jmax (1.0, kAllpass[k] * scale * (1.0 + 0.04 * c)), 0.f);
+        glide = (float) (1.0 - std::exp (-1.0 / (0.1 * sr)));
+        clear();
+    }
+
+    void clear()
+    {
+        for (auto& l : line) std::fill (l.begin(), l.end(), 0.f);
+        for (auto& ch : ap)
+            for (auto& a : ch) std::fill (a.begin(), a.end(), 0.f);
+        for (int k = 0; k < kLines; ++k) pos[k] = 0, damp[k] = 0.f;
+        for (auto& ch : apPos)
+            for (auto& p : ch) p = 0;
+        started = false;
+    }
+
+    // Once a block. lengthScale: of the base lengths (at most 1); rt60 in seconds.
+    void setBlock (float lengthScale, float rt60) noexcept
+    {
+        for (int k = 0; k < kLines; ++k)
+        {
+            target[k] = (float) (kPrimes[k] * sr / 44100.0) * juce::jlimit (0.05f, 1.f, lengthScale);
+            gain[k] = std::pow (10.f, -3.f * target[k] / (rt60 * (float) sr));
+            if (! started) len[k] = target[k];
+        }
+        started = true;
+    }
+
+    void process (float& l, float& r, float dampCo, int diffusers, float diffusion) noexcept
+    {
+        float in[2] { l, r };
+        for (int c = 0; c < 2; ++c)
+            for (int k = 0; k < diffusers; ++k)
+            {
+                auto& a = ap[c][k];
+                int& p = apPos[c][k];
+                const float d = a[(size_t) p];
+                const float w = in[c] + diffusion * d;
+                in[c] = d - diffusion * w;
+                a[(size_t) p] = w;
+                if (++p >= (int) a.size()) p = 0;
+            }
+
+        float o[kLines], sum = 0.f;
+        for (int k = 0; k < kLines; ++k)
+        {
+            len[k] += glide * (target[k] - len[k]);
+            const int size = (int) line[k].size();
+            float at = (float) pos[k] - len[k];
+            if (at < 0.f) at += (float) size;
+            const int i = (int) at;
+            const float f = at - (float) i;
+            const float v = line[k][(size_t) i] * (1.f - f) + line[k][(size_t) (i + 1 >= size ? 0 : i + 1)] * f;
+            damp[k] += dampCo * (v - damp[k]);
+            o[k] = damp[k] * gain[k];
+            sum += o[k];
+        }
+        const float h = sum * (2.f / (float) kLines);
+        for (int k = 0; k < kLines; ++k)
+        {
+            line[k][(size_t) pos[k]] = o[k] - h + in[k & 1] * 0.5f;
+            if (++pos[k] >= (int) line[k].size()) pos[k] = 0;
+        }
+        l = (o[0] + o[2] + o[4] + o[6]) * 0.49f;   // about the wet level of 1.0-1.7
+        r = (o[1] + o[3] + o[5] + o[7]) * 0.49f;
+    }
+};
 }
 
 //==============================================================================
@@ -186,7 +280,7 @@ struct FxProcessor::State
 
     Ring ring;                 // delay line, glitch history, grain source, pre-delay
     Shifter shifter;
-    juce::Reverb reverb;
+    Fdn fdn;
     juce::dsp::FFT fft { 9 };
 
     // delay
@@ -238,7 +332,7 @@ struct FxProcessor::State
     {
         ring.clear();
         shifter.clear();
-        reverb.reset();
+        fdn.clear();
         delaySamples = -1.0;
         lfo = 0.0;
         lp[0] = lp[1] = hp[0] = hp[1] = duckEnv = noiseEnv = 0.f;
@@ -416,26 +510,31 @@ struct FxProcessor::State
     void reverbProcess (const FxSlot& s, float* l, float* r, int n)
     {
         const bool conv = mode >= 3, plate = mode == 1, shim = mode == 2;
-        const double pre = juce::jmax (1.0, lin (s.p[1], 0.f, 0.2f) * sr);
-        const float hpCo = lowpassCoef (expo (s.p[3], 20.f, 1000.f), sr);
-        const float width = s.p[4], mix = s.p[kMixParam];
-
-        if (! conv)
-        {
-            juce::Reverb::Parameters rp;
-            rp.roomSize = plate ? 0.4f + 0.55f * s.p[0] : 0.55f + 0.44f * s.p[0];
-            rp.damping = plate ? s.p[2] * 0.6f : 0.2f + 0.8f * s.p[2];
-            rp.wetLevel = 0.33f;
-            rp.dryLevel = 0.f;
-            rp.width = width;
-            reverb.setParameters (rp);
-        }
+        const double pre = conv ? juce::jmax (1.0, lin (s.p[reverbp::preDelay], 0.f, 0.2f) * sr) : 1.0;
+        const float hpCo = lowpassCoef (expo (s.p[reverbp::lowCut], 20.f, 1000.f), sr);
+        const bool highCut = s.p[reverbp::highCut] < 0.999f;   // at 20 kHz the input is left alone
+        const float lpCo = lowpassCoef (expo (s.p[reverbp::highCut], 1000.f, 20000.f), sr);
+        const float duck = s.p[reverbp::duck], mix = s.p[kMixParam];
+        const float envAtt = smoothCoef (0.002, sr), envRel = smoothCoef (0.25, sr);
+        const int ir = impulseIndex (s.p[reverbp::impulse]);
+        const float dampCo = lowpassCoef (expo (1.f - s.p[reverbp::damping], 1500.f, 20000.f) * (plate ? 1.5f : 1.f), sr);
+        if (! conv)   // Plate: shorter lines, denser diffusion. Decay: RT60 0.2-12 s.
+            fdn.setBlock ((0.25f + 0.75f * s.p[reverbp::size]) * (plate ? 0.45f : 1.f),
+                          0.2f * std::pow (60.f, s.p[reverbp::decay]));
+        const float shimGain = juce::jmin (0.3f, 1.4f * (1.f - fdn.gain[3]));   // 0.1 at the default Decay
 
         for (int i = 0; i < n; ++i)
         {
             const float inL = l[i], inR = r[i];
             ring.push (inL, inR);
             float wl = ring.read (0, pre + 1.0), wr = ring.read (1, pre + 1.0);
+            if (highCut)
+            {
+                lp[0] += lpCo * (wl - lp[0]);
+                lp[1] += lpCo * (wr - lp[1]);
+                wl = lp[0];
+                wr = lp[1];
+            }
             hp[0] += hpCo * (wl - hp[0]);
             hp[1] += hpCo * (wr - hp[1]);
             wl -= hp[0];
@@ -450,21 +549,18 @@ struct FxProcessor::State
                 wr = outBlock[1][convFill];
                 if (++convFill == B)
                 {
-                    convolveBlock (juce::jlimit (0, ImpulseResponses::kCount - 1, mode - 3));
+                    convolveBlock (ir);
                     convFill = 0;
                 }
-                const float mid = 0.5f * (wl + wr), side = 0.5f * (wl - wr) * width;
-                wl = mid + side;
-                wr = mid - side;
             }
             else
             {
-                if (shim)
+                if (shim)   // the octave-up feedback, kept under the loop's gain so long decays still fade
                 {
-                    wl += shimmer[0] * s.p[5] * 0.55f;
-                    wr += shimmer[1] * s.p[5] * 0.55f;
+                    wl += shimmer[0] * shimGain;
+                    wr += shimmer[1] * shimGain;
                 }
-                reverb.processStereo (&wl, &wr, 1);
+                fdn.process (wl, wr, dampCo, plate ? 4 : 2, plate ? 0.7f : 0.6f);
                 if (shim)
                 {
                     float a = wl, b = wr;
@@ -474,8 +570,11 @@ struct FxProcessor::State
                 }
             }
 
-            sendMix (l[i], inL, wl, mix);
-            sendMix (r[i], inR, wr, mix);
+            const float level = juce::jmax (std::abs (inL), std::abs (inR));
+            duckEnv += (level > duckEnv ? envAtt : envRel) * (level - duckEnv);
+            const float duckGain = 1.f - duck * juce::jmin (1.f, duckEnv * 4.f);
+            sendMix (l[i], inL, wl * duckGain, mix);
+            sendMix (r[i], inR, wr * duckGain, mix);
         }
     }
 
@@ -856,7 +955,7 @@ void FxProcessor::prepare (double sr, const ImpulseResponses& irs, int seed)
     fxModeCount (FxType::None);
     s.ring.prepare ((int) (kBufferSeconds * sr));
     s.shifter.prepare (sr);
-    s.reverb.setSampleRate (sr);
+    s.fdn.prepare (sr);
     for (auto& f : s.fdl)
         f.assign ((size_t) irs.maxPartitions() * ImpulseResponses::kBins * 2, 0.f);
 

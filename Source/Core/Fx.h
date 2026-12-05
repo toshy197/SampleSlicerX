@@ -12,7 +12,8 @@ constexpr int kMixParam = 7;         // every effect keeps dry / wet in the last
 constexpr int kMaxShapePoints = 32;
 
 enum class FxUnit { none, percent, bipolar, hz, ms, seconds, db, semis, division, ratio, toggle, bits,
-                    msExpo };   // msExpo: milliseconds, exponential between lo and hi
+                    msExpo,     // milliseconds, exponential between lo and hi
+                    impulse };  // one of Convolve's impulse responses
 
 struct FxParamInfo
 {
@@ -35,6 +36,12 @@ juce::String fxValueText (FxType, int mode, int param, float value);
 
 // Knob indices by name (1.8). Old indices keep their meaning; names ending in _ are no longer used.
 namespace delayp { enum { time, feedback, highCut, lowCut, flutter, duck, sync, mix, noise, drop }; }
+namespace reverbp { enum { decay, preDelay, damping, lowCut, width_, highCut, duck, mix, size, impulse }; }
+
+// Convolve's impulse responses (synthesised; the names are ours). The knob stores index / 5.
+const char* impulseName (int index);
+int impulseIndex (float value) noexcept;
+float impulseValue (int index) noexcept;
 
 // A knob as the slot shows it now: some knobs change with another (Delay's Time follows Sync).
 const FxParamInfo& fxParam (const FxSlot&, int index);
