@@ -57,18 +57,22 @@ The `...` button next to the macros opens the Rnd Pitch settings:
 - Neither the guide nor the duck is included in the audio dragged to the DAW.
 
 **Effects**
-- Three chains (bus 1, bus 2, master) with four slots each. Drag a slot's title to reorder it.
+- Three chains (bus 1, bus 2, master) with four slots each. Drag a slot's grip (the dots after its name) onto another slot to reorder it.
+- Each slot is a card: the power sign, the effect's name (click for the effect menu), ‹ mode › (the arrows step through the modes, the name opens a menu), the effect's button and ×, which empties the slot. Knobs are rings: hover or drag one to read its value; double-click resets it.
 
-| Effect | Modes |
-|---|---|
-| Delay | Digital, Tape, Ping Pong, Ambient |
-| Reverb | Hall, Plate, Shimmer, six convolution rooms (impulse responses synthesised in code) |
-| Dynamics | Smooth, Punch, Natural compressors, OTT |
-| Distortion | Soft Clip, Hard Clip, Fuzz, Fold, Crunch, Bit Crush |
-| Filter | LP–BP–HP morph with envelope (retriggered by each slice) and LFO |
-| Glitch | Stutter, Drop, Reverse, Octave; Free or Sync |
-| Grains | Spawn and size with random amounts, pitch, random octave, feedback; Free or Sync |
-| Shaper | Volume shapes synced to tempo, including one you draw |
+| Effect | Modes | On the card |
+|---|---|---|
+| Delay | Digital, Tape, Ping Pong, Ambient | Tone graph with a handle for each cut; Time (note values with *Sync*, 10-2000 ms without), Feedback, Flutter, Mix; Duck. Tape adds Noise and Drop (short dips, like worn tape) |
+| Reverb | Hall, Plate, Shimmer, Convolve | Pre-EQ graph; Decay, Size, Damping, Mix; Duck. Convolve: Pre-delay, Mix and a list of six impulse responses (synthesised in code) |
+| Dynamics | Smooth, Punch, Natural compressors, OTT | |
+| Distortion | Soft Clip, Hard Clip, Fuzz, Fold, Crunch, Bit Crush | Curve and Tone graph; Drive, Tone, Output, Mix. Bit Crush: Bits (16 to 1), Rate, Tone, Output, Mix, and Jitter |
+| Filter | LP–BP–HP morph with envelope (retriggered by each slice) and LFO | |
+| Glitch | Stutter, Drop, Reverse, Octave; Free or Sync | |
+| Grains | Spawn and size with random amounts, pitch, random octave, feedback; Free or Sync | |
+| Shaper | Pump, Gate, Ramp Up, Ramp Down, Triangle, Trance, Custom | The shape: click adds a point, drag moves it, double-click removes it; editing a preset makes it Custom. Curve bends the segment after the selected point. Rate, Depth; *Retrig* restarts the shape at each hit |
+
+- With *Animations* on (Settings > Display), a line shows where the shaper is playing.
+- Projects saved before 1.8 load with the new knobs set to sound as close as they can; Distortion's Bias, Reverb's Width and Shimmer amount, and the Shaper's Smooth and Phase are gone.
 
 - By default, bus 1 holds a delay and bus 2 a reverb, both 100 % wet.
 
@@ -93,7 +97,7 @@ The `...` button next to the macros opens the Rnd Pitch settings:
 - *Drag Audio to DAW* renders the sequence with effects to a 32-bit float WAV, plus a 2 s tail, so a mix above 0 dBFS is not clipped. Right-click it to choose 1, 2, 4 or 8 passes. It starts at the pass the DAW's play head is on (or where *Play* is), so Chance, Nudge, Rnd Pitch, Glitch and Grains choose what played there.
 - The plugin state saves the loops inside the DAW project as 24-bit FLAC, along with everything else. Loops louder than 0 dBFS keep their level.
 - Undo / redo, 60 steps. One press of *Samples* is one step.
-- *Settings* (the button beside Drag Audio): interface size 50–300 % and the colour theme (fifteen, four of them light; three draw a still halftone dot pattern behind the circles; Fuji morning until you pick one, Original is the design file's), both kept for every project. The version is shown at the bottom. The window corner also resizes the interface.
+- *Settings* (the button beside Drag Audio), in three tabs: *Display* (interface size 50–300 %, and *Animations*, the live displays in Effects), *Theme* (fifteen colour themes, four of them light; three draw a still halftone dot pattern behind the circles; Fuji morning until you pick one, Original is the design file's) and *About* (the version and the fonts). Kept for every project; the tab you used last opens next time. The window corner also resizes the interface.
 - Space starts and stops the sequence while the DAW is stopped. While the DAW plays, Space is left to the DAW.
 
 ## Gestures that are not visible on screen

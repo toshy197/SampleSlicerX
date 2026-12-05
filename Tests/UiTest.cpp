@@ -1333,7 +1333,11 @@ int main (int argc, char** argv)
                 worst = std::max (worst, cardMs);
                 std::printf ("  paint %-10s %-9s graph %.3f ms, card %.3f ms\n", fxName (t), fxInfo (t, m).name, graphMs, cardMs);
             }
+#if JUCE_DEBUG
+            std::printf ("  paint budget not checked: a Debug build (the budget is for Release)\n");
+#else
             CHECK (worst < 1.0, "a whole card paints in under 1 ms");
+#endif
 
             // every mode of the three, on the design's theme and the default one, for the owner
             if (shots != File())

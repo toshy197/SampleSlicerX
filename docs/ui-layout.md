@@ -185,14 +185,14 @@ Shows C1..B4.
 | Caption | 32,692 | "WET CHAIN" (buses) or "OUTPUT" (master) |
 | Slot cards | 278 x 176 at x 128 / 414 / 700 / 986, y 530 | |
 
-Inside a card (offsets from its corner):
-- "⠿" handle at +9,+8; number "01" at +27,+10.
-- Type dropdown +51,+5 170 x 23; enable switch +237,+10 28 x 14.
-- Mode dropdown +9,+36 260 x 22.
-- 8 knobs of 19 px in 2 rows (y 595 and 649; x +29 / +96 / +163 / +230); name 22 px and value 34 px below each knob's top.
+Inside a card (offsets from its corner), since 1.8 in the original's layout (`FxSlotView`, `cardLayout` in `EffectsView.h`):
+- Header, y +7 to +27: power sign +7 (20 x 20); the effect's name +27, as wide as its text (click: the effect menu with *Remove effect*); the grip (two columns of three dots) 2 px after the name; ‹ mode › centred in what is left, the name opens the mode menu; the effect's button (Sync, Retrig) 46 x 18 before ×; × at +251.
+- Graph box +13,+34 252 x 48: Delay's Tone and Reverb's Pre-EQ (response of the low and high cut, 20 Hz-20 kHz log, 0 dB at y +18, -24 dB at the bottom; handles of 7 px; `150 Hz - 3.0k Hz` top right), Distortion's Curve / Tone (tabs top right), the Shaper's editor (grid 4 x 3, points of 6 px, the selected one filled, the playhead).
+- Small sliders on y +84 to +96, right-aligned to +265: the name, then a 40 x 4 bar.
+- Rings (30 px, name 9 pt under it) at y +106, cells of 252 / max(4, n) px from +13; the Shaper's three take 84 px. Six or more (Filter, Dynamics, Glitch, Grains) split into two rows, the first in the graph box at y +34.
+- Convolve's impulse list +147,+99 118 x 70: five rows of 14 px, a scroll mark at the right.
 - Empty slot: "+ Add effect" and "Empty slot", centred.
 - Add-effect picker: 8 type buttons 126 x 25 at x +10 / +142, y 570 / 601 / 632 / 663.
-- Shaper: 4 knobs in the first row; curve editor 252 x 43 at +13,+120 with a grid and 4 px points.
 
 ## Loop settings (panel 650,113 510 x 448)
 

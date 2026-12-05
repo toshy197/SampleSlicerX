@@ -24,7 +24,7 @@ third_party/               Signalsmith Stretch and Signalsmith Linear (MIT)
 | `Project` | `SharedProject`: a `writer` lock for editors and a `lock` the audio thread only try-locks; undo / redo, 60 steps, with the audio only undo holds capped at 512 MB; state as a ValueTree with loops embedded as 24-bit FLAC (scaled by a power of two above 0 dBFS, re-used until a loop's audio changes); `moveMarker`, `addMarker`, `removeMarker`. |
 | `Player` | 28 voices, Hermite interpolation, sequencer, macros, MIDI, guide drums, duck. Plays cells from `skip`; at a cut the two parts crossfade. |
 | `Engine` | The signal path shared by playback and rendering: Player → dry + bus 1 + bus 2 → master → duck → + guide → output gain. |
-| `Fx`, `FxInfo` | Eight effects: Delay, Reverb, Dynamics, Distortion, Filter, Glitch, Grains, Shaper. `FxInfo` holds the parameter metadata the UI builds its knobs from. |
+| `Fx`, `FxInfo` | Eight effects: Delay, Reverb, Dynamics, Distortion, Filter, Glitch, Grains, Shaper. A slot holds 12 knob values (`kFxParams`; named indices in `delayp`, `reverbp`, `distp`, `crushp`, `shaperp`) and the shaper's points, each with a bend. `FxInfo` holds the parameter metadata the UI builds its knobs from; `fxParam (slot, i)` gives a knob as the slot shows it now (Delay's Time follows Sync). Hall, Plate and Shimmer run an 8-line feedback delay network (`Fdn` in `Fx.cpp`). `distortionCurve` and `shapeAt` are shared by the DSP and the graphs. Each `FxProcessor` publishes `FxDisplay` (atomics, written once per block; 1.8: the shaper's phase) for the editor. |
 | `Guide` | The synthesised guide grooves: one 4/4 bar each, started again on every bar of the pattern's time signature. |
 | `Hash.h` | Hash-based random numbers, shared by Player and Fx. |
 | `Library` | The user's loop folder: subfolders are categories; background analysis with a cache. |
@@ -43,7 +43,7 @@ third_party/               Signalsmith Stretch and Signalsmith Linear (MIT)
 | `SequenceView` | Sequence grid (Delete, double-click cuts a cell on the grid), the selected cell's bar, Rnd / Clear, presets |
 | `MacroView` | The five macro knobs and the scale panel |
 | `KeyboardView` | The 128-note keyboard |
-| `EffectsView` | Effects tab |
+| `EffectsView` | Effects tab. `FxSlotView` is a card in the original's layout; `cardLayout` says which knobs are rings, sliders or the header's button for each effect. Graphs: `RangeGraph` (Delay's Tone, Reverb's Pre-EQ), `DistortionGraph`, `CurveEditor` (the shaper), `ImpulseList` (Convolve). |
 | `LibraryPanel` | Loop library browser |
 
 `Context` (Theme.h) carries `view` (a copy of the project for drawing), `selectedLoop`, `selectedCell`, and `sync()`, `edit()`, `setParam()`.
@@ -57,7 +57,8 @@ Host parameters (PluginProcessor): `gate`, `nudge`, `chance`, `tight` (−1..1),
 - The audio thread allocates nothing and only try-locks. Copies of the project are taken under the `writer` lock, so the audio thread never misses a block.
 - Randomness comes from a hash of the pass, the cell and the repeat (sequencer), or of the place on the song timeline and the slot (Glitch, Grains, delay hiss). A drag to the DAW renders from the pass the host is on (`renderMix` with a start position), so its choices are those that played there, and two drags give the same file.
 - An effect chain whose input and output have been silent for 4 s sleeps until sound arrives.
-- The editor redraws only what changed: the playhead, the sounding dot, knobs the host moved.
+- The editor redraws only what changed: the playhead, the sounding dot, knobs the host moved. Effect graphs repaint when the project changes; the shaper's playhead repaints on the 30 Hz timer only when its phase moved, Animations is on and its card is showing.
+- Project state version 3 (1.8): slots saved by older versions are moved to the 1.8 effects on load (`migrateSlot` in `Project.cpp`; the steps are in `decisions.md`).
 
 ## Grid and timing
 

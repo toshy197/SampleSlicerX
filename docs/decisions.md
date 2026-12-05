@@ -158,3 +158,17 @@ From the review in `review-2026-12.md`; the owner chose the small, clear fixes (
 ## Pattern chooser (1.7.2)
 
 - **The pattern chooser is 162 px wide** (the design: 132), and ‹ › and the sparkle after it move 30 px right. In Departure Mono 11 of the 31 rhythm names did not fit the old button and were cut short, "Triplet Sixteenths" (126 px) the longest. 1.7.1's fit check missed it: the UI test picks a random pattern, so it only saw a long name now and then (CI's first run on the `v1.7.1` tag did). The test now draws every pattern's name in the chooser.
+
+## Effects like the original (1.8)
+
+The owner asked for the Effects tab to follow the original's parameters, not only its look, and accepted that projects saved before 1.8 may sound different in the changed effects (2026-12-05). The design is `docs/superpowers/specs/2026-12-05-effects-1.8-design.md`; Filter, Dynamics, Glitch and Grains follow in 1.9 and 1.10 and keep their knobs until then.
+
+- **Knobs removed:** Distortion's Bias (a project saved with Bias off centre sounds different), Reverb's Width (now always full width) and Shimmer's amount (a fixed amount that cannot run away at the longest Decay), Shaper's Smooth (a fixed 1 ms smoothing stops clicks) and Phase. Their indices stay unused, so old projects load.
+- **Projects saved before 1.8** (state version 3 from 1.8) are moved over on load: a Delay gets Sync on (1.0-1.7 delays always followed the tempo), Noise 30 % (the hiss Tape always had) and Drop 0; the six Conv reverb modes become Convolve with that impulse chosen, and every Reverb gets Size 50 %, High cut open and Duck 0; Bitcrush's Bits are scaled so the same bit depth plays (16 to 2 became 16 to 1), and Jitter starts at 0; a Shaper's Depth takes Depth x Mix, Mix goes to 100 % and Retrig off, which plays the same gain.
+- **Our own reverb**: Hall, Plate and Shimmer run an 8-line feedback delay network in place of `juce::Reverb`, so Size and Decay are separate knobs. It measures slightly cheaper (0.34 % of one core against 0.42-0.45 %) at the same wet level.
+- **Impulse names are ours**: Room, Chamber, Spring, Gated, Reverse, Cathedral, all synthesised in code; no impulse response or name of the original.
+- **A mode switch keeps a knob only when both modes give it the same name**; the others take the new mode's defaults. Until 1.8 a switch kept every knob when the first knob's name matched, so a knob the old mode hid (Tape's Noise, Drop) would come back with a value nobody set.
+- **The card**: the slot number ("01") is gone, as in the original. The power sign is drawn in code (there is no power icon in the design file). Filter, Dynamics, Glitch and Grains take the new header now; with six or more knobs their rings split evenly over two rows, the first in the graph's box, because six in a row leave 42 px and "Env Amount" needs 57 px.
+- **Tight is drawn on the cells** whenever it is off centre: the dimmed part and the fades are the ones the player uses (one shared function in Core).
+- **Animations** (Settings > Display) switches the live parts of Effects; in 1.8 that is the shaper's playhead. Graphs that change only when a value changes are always drawn.
+- **Settings in tabs**: Display, Theme, About; the version line moved into About.
