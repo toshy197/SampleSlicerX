@@ -1107,8 +1107,9 @@ int main (int argc, char** argv)
                     const bool dyn = (FxType) t == FxType::Dynamics;
                     std::vector<juce::Component*> head { &card.power, &card.title, &card.close };
                     if (dyn) for (auto& b : card.toggles) head.push_back (&b);
-                    else for (auto* b : { &card.modePrev, &card.modeName, &card.modeNext }) head.push_back (b);
+                    else if (modes > 1) for (auto* b : { &card.modePrev, &card.modeName, &card.modeNext }) head.push_back (b);
                     if (card.button.isVisible()) head.push_back (&card.button);
+                    if (modes == 1 && card.modeName.isVisible()) outside.add (here + " a mode box with one mode");
                     for (size_t a = 0; a < head.size(); ++a)
                     {
                         const auto r = head[a]->getBounds();
@@ -1118,7 +1119,9 @@ int main (int argc, char** argv)
                             if (r.intersects (head[b]->getBounds())) clash.add (here + " header " + juce::String ((int) a) + "/" + juce::String ((int) b));
                     }
                     const auto grip = card.gripArea();
-                    if (grip.getX() < card.title.getRight() || grip.getRight() > (dyn ? card.toggles[0].getX() : card.modePrev.getX()))
+                    const int nextX = dyn ? card.toggles[0].getX() : modes > 1 ? card.modePrev.getX()
+                                    : card.button.isVisible() ? card.button.getX() : card.close.getX();
+                    if (grip.getX() < card.title.getRight() || grip.getRight() > nextX)
                         clash.add (here + " grip");
                     for (int i = 0; i < kFxParams; ++i)
                     {
@@ -1132,7 +1135,7 @@ int main (int argc, char** argv)
                     }
                 }
                 card.chooseMode (0);
-                if ((FxType) t == FxType::Dynamics) continue;   // no arrows: the OTT button switches its two modes
+                if ((FxType) t == FxType::Dynamics || modes == 1) continue;   // no arrows: OTT switches Dynamics; Glitch, Grains have one mode
                 click (card.modePrev);
                 if (now().mode != modes - 1) stepFail.add (juce::String (fxName ((FxType) t)) + " back from the first");
                 click (card.modeNext);
@@ -1380,7 +1383,8 @@ int main (int argc, char** argv)
             };
             const std::pair<FxType, int> cards[] { { FxType::Delay, 0 }, { FxType::Delay, 1 }, { FxType::Reverb, 0 }, { FxType::Reverb, 3 },
                                                    { FxType::Distortion, 0 }, { FxType::Distortion, 5 }, { FxType::Shaper, 0 },
-                                                   { FxType::Filter, 0 }, { FxType::Dynamics, 0 }, { FxType::Dynamics, 1 } };
+                                                   { FxType::Filter, 0 }, { FxType::Dynamics, 0 }, { FxType::Dynamics, 1 },
+                                                   { FxType::Glitch, 0 } };
             for (auto [t, m] : cards)
             {
                 card.chooseType (t);
@@ -1388,7 +1392,8 @@ int main (int argc, char** argv)
                 juce::Component* graph = card.range.isVisible() ? (juce::Component*) &card.range
                                        : card.shape.isVisible() ? (juce::Component*) &card.shape
                                        : card.filter.isVisible() ? (juce::Component*) &card.filter
-                                       : card.dynamics.isVisible() ? (juce::Component*) &card.dynamics : (juce::Component*) &card.curve;
+                                       : card.dynamics.isVisible() ? (juce::Component*) &card.dynamics
+                                       : card.glitch.isVisible() ? (juce::Component*) &card.glitch : (juce::Component*) &card.curve;
                 const double graphMs = timeOf (*graph), cardMs = timeOf (card);
                 worst = std::max (worst, cardMs);
                 std::printf ("  paint %-10s %-9s graph %.3f ms, card %.3f ms\n", fxName (t), fxInfo (t, m).name, graphMs, cardMs);
@@ -1405,7 +1410,7 @@ int main (int argc, char** argv)
                 {
                     editor->setTheme (theme);
                     std::vector<std::pair<FxType, int>> all;
-                    for (auto t : { FxType::Delay, FxType::Reverb, FxType::Distortion, FxType::Filter, FxType::Dynamics })
+                    for (auto t : { FxType::Delay, FxType::Reverb, FxType::Distortion, FxType::Filter, FxType::Dynamics, FxType::Glitch })
                         for (int m = 0; m < fxModeCount (t); ++m) all.push_back ({ t, m });
                     juce::Image sheet (juce::Image::ARGB, 4 * (card.getWidth() + 8), ((int) all.size() + 3) / 4 * (card.getHeight() + 8), true);
                     {
@@ -1591,6 +1596,69 @@ int main (int argc, char** argv)
             root.tick();
             CHECK (g.shownBands[0] == -3.f && g.shownBands[1] == -1.f && g.shownBands[2] == 1.f, "the bands follow the display");
             g.readDisplay = nullptr;
+            card.chooseType (FxType::None);
+        }
+
+        // 1.10: the Glitch card. Sync in the header, Rate on a slider, four lanes of the events it plays
+        {
+            auto& card = *fx.slots[0];
+            auto now = [&view] () -> const cs::FxSlot& { return view.chains[2].slots[0]; };
+            card.chooseType (FxType::Glitch);
+            auto& g = card.glitch;
+            CHECK (card.button.isVisible() && card.button.label == "Sync" && ! card.modeName.isVisible() && ! card.modePrev.isVisible(),
+                   "Glitch: Sync in the header, no mode box");
+            bool rings = true;
+            int x = -1;
+            for (int i : { glitchp::stutter, glitchp::drop, glitchp::reverse, glitchp::octave, glitchp::mix })
+            {
+                const auto& k = card.knobs[(size_t) i];
+                rings = rings && k.isVisible() && k.style == ui::Drag::Style::ring && k.getY() == 106 && k.getX() > x;
+                x = k.getX();
+            }
+            const auto& rate = card.knobs[glitchp::rate];
+            CHECK (rings && rate.isVisible() && rate.style == ui::Drag::Style::strip && rate.getY() == 84,
+                   "Glitch: Stutter, Drop, Reverse, Octave, Mix in a row; Rate on a slider");
+            CHECK (rate.valueText().startsWith ("1/"), "Sync on: Rate is a note value");
+            click (card.button);
+            CHECK (now().p[glitchp::sync] == 0.f && rate.valueText().endsWith ("Hz"), "Sync off: Rate in events a second");
+            click (card.button);
+            CHECK (g.isVisible() && g.getBounds() == card.graphArea(), "Glitch shows its lanes");
+
+            root.ctx.edit ([] (cs::Project& p)
+            {
+                auto& s = p.chains[2].slots[0];
+                s.p[glitchp::stutter] = 0.3f; s.p[glitchp::drop] = 0.2f; s.p[glitchp::reverse] = 0.2f; s.p[glitchp::octave] = 0.2f;
+            });
+            card.refresh();
+            double position = -1.0;
+            g.readPosition = [&position] { return position; };
+            editor->setAnimations (true);
+            root.tick();
+            bool same = true;
+            int busy = 0;
+            for (int c = 0; c < ui::GlitchGraph::kColumns; ++c)
+            {
+                const int action = glitchAction (now(), c, fxSeed (2, 0));
+                busy += action != 0 ? 1 : 0;
+                for (int lane = 0; lane < 4; ++lane) same = same && g.eventAt (lane, c) == (action == lane + 1);
+            }
+            CHECK (same && busy > 3, "nothing playing: the lanes show the first 16 events of the song");
+
+            position = 10.0 * g.period();
+            root.tick();
+            int asked = g.repaintsAsked;
+            position += g.period();
+            root.tick();
+            CHECK (g.repaintsAsked == asked + 1 && g.firstEvent() == 11 - ui::GlitchGraph::kColumns + 1,
+                   "playing: one event on scrolls the lanes, the newest at the right");
+            asked = g.repaintsAsked;
+            root.tick();
+            CHECK (g.repaintsAsked == asked, "a position that did not move repaints nothing");
+            editor->setAnimations (false);
+            for (int i = 0; i < 30; ++i) { position += g.period() * 0.5; root.tick(); }
+            CHECK (g.repaintsAsked == asked, "Animations off: 30 ticks repaint the lanes 0 times");
+            editor->setAnimations (true);
+            g.readPosition = nullptr;
             card.chooseType (FxType::None);
         }
 

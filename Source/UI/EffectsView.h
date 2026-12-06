@@ -520,6 +520,74 @@ struct DynamicsGraph : LiveGraph
     }
 };
 
+// Glitch (1.10): four lanes, Stutter, Drop, Reverse, Octave, with a block for each event in its lane. The events
+// are the effect's own hashed schedule, so the lanes show what plays and what will. Playing (Animations on): the
+// newest event at the right, scrolling with the song; otherwise the song's first 16 events, still.
+struct GlitchGraph : LiveGraph
+{
+    static constexpr int kColumns = 16, kNameW = 48;
+    std::function<double()> readPosition;   // for tests; otherwise the processor's display
+    double shownEvent = -1.0;               // the newest event on screen, with its fraction; -1: still
+
+    using LiveGraph::LiveGraph;
+
+    const cs::FxDisplay& display() const { return ctx.proc.fxDisplay (chain, slot); }
+    double period() const
+    {
+        const auto& d = display();
+        return (double) cs::glitchPeriod (fx(), (double) d.sampleRate.load (std::memory_order_relaxed),
+                                          (double) d.bpm.load (std::memory_order_relaxed));
+    }
+    int64_t firstEvent() const { return shownEvent < 0.0 ? 0 : (int64_t) std::floor (shownEvent) - kColumns + 1; }
+    int actionAt (int64_t event) const { return event < 0 ? 0 : cs::glitchAction (fx(), event, cs::fxSeed (chain, slot)); }
+    bool eventAt (int lane, int column) const { return actionAt (firstEvent() + column) == lane + 1; }
+
+    void tick() override
+    {
+        if (! live()) { shownEvent = -1.0; return; }   // drawn still when it shows again
+        const double pos = readPosition ? readPosition() : display().position.load (std::memory_order_relaxed);
+        const double event = pos < 0.0 ? -1.0 : pos / period();
+        const bool moved = (event < 0.0) != (shownEvent < 0.0) || std::abs (event - shownEvent) > 1.0 / 32.0;
+        if (! moved) return;
+        shownEvent = event;
+        askRepaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto r = getLocalBounds().toFloat();
+        rbox (g, r, col::field, col::line, 3.f);
+        const char* names[] { "Stutter", "Drop", "Reverse", "Octave" };
+        const float laneH = (r.getHeight() - 4.f) / 4.f, x0 = r.getX() + (float) kNameW;
+        const float w = (r.getRight() - 3.f - x0) / (float) kColumns;
+        const float scroll = shownEvent < 0.0 ? 0.f : (float) (shownEvent - std::floor (shownEvent));
+        g.setColour (col::faint.withAlpha (0.35f));
+        for (int lane = 1; lane < 4; ++lane) g.fillRect (r.getX() + 1.f, r.getY() + 2.f + laneH * (float) lane, r.getWidth() - 2.f, 1.f);
+        const auto first = firstEvent();
+        g.saveState();
+        g.reduceClipRegion (juce::Rectangle<float> (x0, r.getY(), r.getRight() - 3.f - x0, r.getHeight()).toNearestInt());
+        // one extra column at the right while scrolling: the next event slides in
+        for (int lane = 0; lane < 4; ++lane)
+        {
+            const float y = r.getY() + 2.f + laneH * (float) lane + 2.f;
+            for (int c = 0; c <= kColumns; ++c)
+            {
+                if (actionAt (first + c) != lane + 1) continue;
+                int end = c;
+                while (end + 1 <= kColumns && actionAt (first + end + 1) == lane + 1) ++end;
+                const float a = x0 + w * ((float) c - scroll), b = x0 + w * ((float) end + 1.f - scroll);
+                g.setColour (col::accent.withAlpha (0.7f));
+                g.fillRoundedRectangle (juce::Rectangle<float> (a + 1.f, y, b - a - 2.f, laneH - 4.f), 1.5f);
+                c = end;
+            }
+        }
+        g.restoreState();
+        for (int lane = 0; lane < 4; ++lane)
+            drawLabel (g, names[lane], juce::Rectangle<float> (r.getX() + 5.f, r.getY() + 2.f + laneH * (float) lane, (float) kNameW - 6.f, laneH).toNearestInt(),
+                       col::faint, 8.5f);
+    }
+};
+
 // Distortion: the transfer curve of the mode at the current Drive (Bitcrush: the staircase of its Bits),
 // with the straight line dotted behind it; or, on the Tone tab, the tone filter's response.
 struct DistortionGraph : SlotGraph
@@ -672,8 +740,9 @@ inline const CardLayout& cardLayout (cs::FxType t)
                                            { filterp::decay, filterp::rate }, filterp::sync };
         // Compressor: Style, Compress, Makeup, Amount; OTT: Depth, Time, Up, Down, Makeup, Amount (unnamed ones are skipped)
         l[(size_t) FxType::Dynamics]   = { { 0, 1, dynp::up, dynp::down, dynp::makeup, dynp::mix }, { dynp::limit }, -1 };
-        for (auto t_ : { FxType::Glitch, FxType::Grains })
-            l[(size_t) t_] = { all, {}, -1, false };
+        l[(size_t) FxType::Glitch]     = { { glitchp::stutter, glitchp::drop, glitchp::reverse, glitchp::octave, glitchp::mix },
+                                           { glitchp::rate }, glitchp::sync };
+        l[(size_t) FxType::Grains]     = { all, {}, -1, false };
         return l;
     }();
     return table[(size_t) t];
@@ -699,11 +768,12 @@ struct FxSlotView : juce::Component
     ImpulseList impulses;
     FilterGraph filter;
     DynamicsGraph dynamics;
+    GlitchGraph glitch;
     bool picking = false;
 
     static constexpr int kHeadY = 7, kHeadH = 20;
 
-    FxSlotView (Context& c, int& chainRef, int index) : ctx (c), chain (chainRef), slot (index), curve (c), range (c), shape (c), impulses (c), filter (c), dynamics (c)
+    FxSlotView (Context& c, int& chainRef, int index) : ctx (c), chain (chainRef), slot (index), curve (c), range (c), shape (c), impulses (c), filter (c), dynamics (c), glitch (c)
     {
         power.look = Btn::Look::bare;
         power.icon = [this] (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour)
@@ -849,6 +919,7 @@ struct FxSlotView : juce::Component
         addChildComponent (impulses);
         addChildComponent (filter);
         addChildComponent (dynamics);
+        addChildComponent (glitch);
     }
 
     const cs::FxSlot& fx() const { return ctx.view.chains[(size_t) chain].slots[(size_t) slot]; }
@@ -971,7 +1042,8 @@ struct FxSlotView : juce::Component
         modeName.setTooltip (lfo ? juce::String ("The LFO's shape: ") + cs::fxInfo (f.type, f.mode).name : juce::String ("How this effect works: pick a mode"));
         button.label = layout.button >= 0 && has ? juce::String (cs::fxParam (f, layout.button).name) : juce::String();
         for (auto* b : { &power, &title, &close }) b->setVisible (has);
-        for (auto* b : { &modePrev, &modeName, &modeNext }) b->setVisible (has && ! dyn);
+        // one mode (Glitch, Grains since 1.10): no mode box
+        for (auto* b : { &modePrev, &modeName, &modeNext }) b->setVisible (has && ! dyn && cs::fxModeCount (f.type) > 1);
         for (auto& b : toggles) { b.setVisible (dyn); b.repaint(); }
         button.setVisible (has && layout.button >= 0);
         for (auto& b : picks) b.setVisible (picking);
@@ -1034,7 +1106,7 @@ struct FxSlotView : juce::Component
         bend.setVisible (has && shaper);
         bend.setBounds (13 + cell * n, 106, cell, 47);
         updateBend();
-        for (SlotGraph* graph : { (SlotGraph*) &range, (SlotGraph*) &shape, (SlotGraph*) &impulses, (SlotGraph*) &filter, (SlotGraph*) &dynamics })
+        for (SlotGraph* graph : { (SlotGraph*) &range, (SlotGraph*) &shape, (SlotGraph*) &impulses, (SlotGraph*) &filter, (SlotGraph*) &dynamics, (SlotGraph*) &glitch })
         {
             graph->chain = chain;
             graph->slot = slot;
@@ -1057,6 +1129,8 @@ struct FxSlotView : juce::Component
         filter.repaint();
         dynamics.setVisible (f.type == cs::FxType::Dynamics);
         dynamics.repaint();
+        glitch.setVisible (f.type == cs::FxType::Glitch);
+        glitch.repaint();
         for (auto* graph : { (juce::Component*) &range, (juce::Component*) &shape, (juce::Component*) &impulses }) graph->repaint();
         for (auto* b : { &power, &title, &modePrev, &modeName, &modeNext, &button, &close }) b->repaint();
         repaint();
@@ -1111,6 +1185,7 @@ struct FxSlotView : juce::Component
         impulses.setBounds (147, 99, 118, ImpulseList::kRows * ImpulseList::kRowH);
         filter.setBounds (graphArea());
         dynamics.setBounds (graphArea());
+        glitch.setBounds (graphArea());
         for (int i = 0; i < (int) picks.size(); ++i)
             picks[(size_t) i].setBounds (10 + 132 * (i % 2), 40 + 31 * (i / 2), 126, 25);
         refresh();
@@ -1203,6 +1278,7 @@ struct EffectsView : juce::Component, juce::DragAndDropTarget
             if (s->curve.isVisible()) s->curve.tick();
             if (s->filter.isVisible()) s->filter.tick();
             if (s->dynamics.isVisible()) s->dynamics.tick();
+            if (s->glitch.isVisible()) s->glitch.tick();
         }
     }
 
