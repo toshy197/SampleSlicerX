@@ -1067,6 +1067,126 @@ static void testFilter()
     CHECK (std::abs (fx.display().cutoff.load() / fc - 1.f) < 0.01f, "filter: the display shows the cutoff");
 }
 
+// 1.9: Dynamics as the original. Compressor (Style, Compress) or OTT (Up, Down); Makeup, Auto, Clip, Limit, Amount.
+static void testDynamics()
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    FxProcessor fx;
+    fx.prepare (kTestSr, irs);
+    // a 220 Hz sine at `peak`, from sample `from` on (quiet at 0.01 before it when `step`)
+    auto sine = [] (int len, float peak, int from = 0)
+    {
+        Buffer b (2, len);
+        for (int i = 0; i < len; ++i)
+        {
+            const float a = i < from ? 0.01f : peak;
+            const float v = a * (float) std::sin (kTwoPi * 220.0 * i / kTestSr);
+            b.setSample (0, i, v);
+            b.setSample (1, i, v);
+        }
+        return b;
+    };
+    auto run = [&] (const FxSlot& s, Buffer b) { fx.reset(); runSlot (fx, s, b); return b; };
+    auto rmsDb = [] (const Buffer& b, int from, int n) { return juce::Decibels::gainToDecibels (b.getRMSLevel (0, from, n), -120.f); };
+    auto comp = [] (float style, float compress)
+    {
+        auto s = defaultSlot (FxType::Dynamics, 0);
+        s.p[dynp::style] = style;
+        s.p[dynp::compress] = compress;
+        s.p[dynp::autoGain] = 0.f;
+        s.p[dynp::makeup] = 0.5f;
+        return s;
+    };
+    const int len = (int) kTestSr;
+
+    {
+        const auto in = sine (len, 0.25f);
+        const auto out = run (comp (0.f, 0.f), in);
+        CHECK (std::abs (rmsDb (out, len / 2, len / 2) - rmsDb (in, len / 2, len / 2)) < 0.1f, "dynamics: Compress 0 leaves the level");
+    }
+    {
+        const int step = len / 2, at = step + (int) (0.004 * kTestSr), n = (int) (0.002 * kTestSr);
+        const auto in = sine (len, 0.5f, step);
+        const float smooth = rmsDb (in, at, n) - rmsDb (run (comp (0.f, 0.6f), in), at, n);
+        const float punch = rmsDb (in, at, n) - rmsDb (run (comp (0.5f, 0.6f), in), at, n);
+        std::printf ("dynamics 5 ms after a step: Smooth takes %.2f dB, Punch %.2f dB\n", smooth, punch);
+        CHECK (punch > smooth + 0.5f, "dynamics: Style changes the attack");
+    }
+    {
+        // a square at -6 dBFS: its level is constant, so the detector reads -6 dB exactly (a sine's peak
+        // detector settles about 1 dB under the peak, between the peaks)
+        bool close = true;
+        Buffer in (2, 2 * len);
+        for (int i = 0; i < in.getNumSamples(); ++i)
+            for (int c = 0; c < 2; ++c) in.setSample (c, i, (i / 100) % 2 == 0 ? 0.5f : -0.5f);
+        for (float style : { 0.f, 0.5f, 1.f })
+        {
+            const auto out = run (comp (style, 0.5f), in);
+            const float got = rmsDb (in, len, len) - rmsDb (out, len, len);
+            const float want = compressorReductionDb (0.5f, dynamicsStyle (style), -6.f);
+            std::printf ("dynamics %s at -6 dBFS: %.2f dB of reduction, the curve says %.2f dB\n",
+                         fxValueText (FxType::Dynamics, 0, dynp::style, style).toRawUTF8(), got, want);
+            close = close && std::abs (got - want) < 1.f;
+        }
+        CHECK (close, "dynamics: the curve is what plays");
+    }
+    {
+        auto ott = defaultSlot (FxType::Dynamics, 1);
+        ott.p[ottp::depth] = 1.f;
+        ott.p[dynp::autoGain] = 0.f;
+        const auto quiet = sine (len, 0.01f), loud = sine (len, 0.7f);
+        auto lift = [&] (float up) { auto s = ott; s.p[dynp::up] = up; return rmsDb (run (s, quiet), len / 2, len / 2) - rmsDb (quiet, len / 2, len / 2); };
+        auto cut = [&] (float down) { auto s = ott; s.p[dynp::down] = down; return rmsDb (loud, len / 2, len / 2) - rmsDb (run (s, loud), len / 2, len / 2); };
+        std::printf ("OTT on a quiet sine: Up 0 lifts %.2f dB, Up 1 %.2f dB; on a loud one: Down 0 cuts %.2f dB, Down 1 %.2f dB\n",
+                     lift (0.f), lift (1.f), cut (0.f), cut (1.f));
+        CHECK (lift (0.f) < 0.1f && lift (1.f) > 3.f, "dynamics: OTT Up 0 does not lift a quiet signal");
+        CHECK (cut (0.f) < 0.1f && cut (1.f) > 3.f, "dynamics: OTT Down 0 does not cut a loud one");
+    }
+    {
+        bool under = true;
+        for (int mode : { 0, 1 })
+        {
+            auto s = defaultSlot (FxType::Dynamics, mode);
+            s.p[dynp::limit] = 1.f;
+            s.p[dynp::makeup] = 1.f;
+            s.p[dynp::clip] = 0.f;
+            const auto out = run (s, burst (len));
+            std::printf ("dynamics mode %d, Limit 100 %%, Makeup +18 dB: peak %.4f\n", mode, out.getMagnitude (0, len));
+            under = under && finite (out) && out.getMagnitude (0, len) <= 1.0001f;
+        }
+        CHECK (under, "dynamics: Limit keeps the peak at or under 0 dBFS");
+        auto clip = defaultSlot (FxType::Dynamics, 0);
+        clip.p[dynp::clip] = 1.f;
+        clip.p[dynp::makeup] = 1.f;
+        CHECK (run (clip, burst (len)).getMagnitude (0, len) <= 1.f, "dynamics: Clip clips at 0 dBFS");
+    }
+    {
+        const auto in = sine (2 * len, 0.5f);
+        auto s = comp (0.f, 0.8f);
+        const float off = rmsDb (run (s, in), len, len);
+        s.p[dynp::autoGain] = 1.f;
+        const float on = rmsDb (run (s, in), len, len);
+        std::printf ("dynamics Compress 80 %%: Auto off %.2f dB, on %.2f dB\n", off, on);
+        CHECK (on > off + 3.f, "dynamics: Auto raises a compressed signal");
+    }
+    {
+        auto b = sine (2048, 0.7f);
+        fx.reset();
+        runSlot (fx, comp (0.f, 0.8f), b);
+        const float reduction = fx.display().reduction.load();
+        b = sine (len, 0.7f);
+        fx.reset();
+        runSlot (fx, defaultSlot (FxType::Dynamics, 1), b);
+        bool bandsOk = false;
+        for (auto& band : fx.display().bands)
+            bandsOk = bandsOk || (std::isfinite (band.load()) && std::abs (band.load()) > 0.1f);
+        std::printf ("dynamics display: reduction %.2f dB, bands %.2f %.2f %.2f dB\n", reduction,
+                     fx.display().bands[0].load(), fx.display().bands[1].load(), fx.display().bands[2].load());
+        CHECK (reduction > 1.f && bandsOk, "dynamics: the display shows the reduction and the bands");
+    }
+}
+
 // A chain asleep processes nothing, so its displays would stand still: they go to "none".
 static void testRestClearsDisplay()
 {
@@ -1125,6 +1245,7 @@ int main()
     testDistortion();
     testShaper();
     testFilter();
+    testDynamics();
     testRestClearsDisplay();
     testIdleCost();
     CHECK (allocations == 0, "no C++ allocations while processing");

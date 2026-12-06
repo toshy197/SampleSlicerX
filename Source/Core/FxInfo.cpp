@@ -47,27 +47,25 @@ std::vector<FxModeInfo> reverbModes()
     return { { "Hall", p }, { "Plate", p }, { "Shimmer", p }, { "Convolve", conv } };
 }
 
-std::vector<FxModeInfo> dynamicsModes()
+std::vector<FxModeInfo> dynamicsModes()   // 1.9: the OTT button switches the two
 {
     const std::array<FxParamInfo, kFxParams> comp {{
-        { "Threshold", 0.6f, U::db, -48.f, 0.f },
-        { "Ratio", 0.3f, U::ratio, 1.f, 20.f },
-        { "Attack", 0.15f, U::ms, 0.1f, 100.f },
-        { "Release", 0.25f, U::ms, 10.f, 600.f },
-        { "Gain", 0.5f, U::db, -18.f, 18.f },
+        { "Style", 0.0f, U::style },
+        { "Compress", 0.4f, U::percent },
+        { nullptr, 1.0f, U::percent },                 // Up: OTT only
+        { nullptr, 1.0f, U::percent },                 // Down: OTT only
+        { "Makeup", 0.5f, U::db, -18.f, 18.f },
         { "Clip", 0.0f, U::toggle },
-        { "Auto Gain", 1.0f, U::toggle },
-        { "Mix", 1.0f, U::percent } }};
-    const std::array<FxParamInfo, kFxParams> ott {{
-        { "Depth", 0.5f, U::percent },
-        { "Time", 0.35f, U::percent },
-        { "Low", 0.5f, U::db, -12.f, 12.f },
-        { "Mid", 0.5f, U::db, -12.f, 12.f },
-        { "High", 0.5f, U::db, -12.f, 12.f },
-        { "Output", 0.5f, U::db, -18.f, 18.f },
-        off,
-        { "Mix", 1.0f, U::percent } }};
-    return { { "Smooth", comp }, { "Punch", comp }, { "Natural", comp }, { "OTT", ott } };
+        { "Auto", 1.0f, U::toggle },
+        { "Amount", 1.0f, U::percent },
+        { "Limit", 0.0f, U::percent } }};
+    auto ott = comp;
+    ott[ottp::depth] = { "Depth", 0.5f, U::percent };
+    ott[ottp::time] = { "Time", 0.35f, U::percent };
+    ott[dynp::up].name = "Up";
+    ott[dynp::down].name = "Down";
+    ott[dynp::autoGain].def = 0.f;                     // OTT is loud already
+    return { { "Compressor", comp }, { "OTT", ott } };
 }
 
 std::vector<FxModeInfo> distortionModes()
@@ -230,6 +228,7 @@ static juce::String valueText (const FxParamInfo& i, float v)
             const float hz = i.lo * std::pow (i.hi / i.lo, v);
             return hz < 9.95f ? juce::String (hz, 1) + " Hz" : juce::String (juce::roundToInt (hz)) + " Hz";
         }
+        case FxUnit::style:    return dynamicsStyle (v) == 0 ? "Smooth" : dynamicsStyle (v) == 1 ? "Punch" : "Natural";
         case FxUnit::none:     break;
     }
     return juce::String (v, 2);

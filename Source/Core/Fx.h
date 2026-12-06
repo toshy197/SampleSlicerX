@@ -14,7 +14,8 @@ constexpr int kMaxShapePoints = 32;
 enum class FxUnit { none, percent, bipolar, hz, ms, seconds, db, semis, division, ratio, toggle, bits,
                     msExpo,     // milliseconds, exponential between lo and hi
                     impulse,    // one of Convolve's impulse responses
-                    rate };     // Hz, exponential between lo and hi, one decimal under 10 Hz
+                    rate,       // Hz, exponential between lo and hi, one decimal under 10 Hz
+                    style };    // Dynamics' Style: Smooth, Punch, Natural
 
 struct FxParamInfo
 {
@@ -41,6 +42,8 @@ namespace reverbp { enum { decay, preDelay, damping, lowCut, width_, highCut, du
 namespace distp { enum { drive, tone, bias_, output, mix = 7, jitter = 8 }; }
 namespace crushp { enum { bits, rate, tone, output }; }   // the Bitcrush mode; Mix and Jitter as distp
 namespace shaperp { enum { rate, depth, smooth_, phase_, retrig = 6, mix = 7 }; }   // Mix stays at 100 %, hidden
+namespace dynp { enum { style, compress, up, down, makeup, clip, autoGain, mix, limit }; }   // 1.9; Up and Down: OTT only
+namespace ottp { enum { depth, time }; }   // OTT's first two knobs; the rest as dynp
 namespace filterp { enum { cutoff, res, morph, env, decay, rate, lfo, mix, sync }; }  // 1.9: Mix stays at 100 %, hidden
 
 // The transfer curve of a Distortion mode at a Drive knob value, x in -1..1 (before the DC filter).
@@ -50,6 +53,11 @@ float distortionCurve (int mode, float drive, float x) noexcept;
 // The Filter's response in dB at `hz` (floored at -60), for a Morph and Res knob value and a cutoff in Hz:
 // the state-variable filter the DSP runs, low-pass to band-pass to high-pass. Played by the DSP, drawn by the editor.
 float filterResponseDb (float morphKnob, float resKnob, float cutoffHz, float hz) noexcept;
+
+// The compressor's gain reduction in dB (>= 0) for a Compress knob value, a Style (0 Smooth, 1 Punch, 2 Natural)
+// and a detector level in dBFS: threshold -36 c dB, ratio 1 + 7 c, the style's soft knee. Played by the DSP.
+float compressorReductionDb (float compressKnob, int style, float inputDb) noexcept;
+int dynamicsStyle (float knob) noexcept;
 
 // Convolve's impulse responses (synthesised; the names are ours). The knob stores index / 5.
 const char* impulseName (int index);

@@ -742,6 +742,26 @@ static void testMigration()
     for (int k = 0; k < 7; ++k) same = same && filter.p[(size_t) k] == kept[k];
     CHECK (same && filter.p[filterp::sync] == 1.f && filter.p[filterp::mix] == 1.f,
            "migration: a 1.8 filter loads with LFO sync on and Mix 100 %");
+
+    // 1.8 Punch: Threshold -20 dB, Ratio 4:1, Gain +3.6 dB, Clip on, Auto on, Mix 80 %
+    SharedProject h;
+    const auto& punch = loadOldSlot (h, "3,1,1,0.583333,0.157895,0.15,0.25,0.6,1,1,0.8", "", 3);
+    CHECK (punch.type == FxType::Dynamics && punch.mode == 0 && dynamicsStyle (punch.p[dynp::style]) == 1
+               && punch.p[dynp::makeup] == 0.6f && punch.p[dynp::clip] == 1.f && punch.p[dynp::autoGain] == 1.f
+               && punch.p[dynp::mix] == 0.8f && punch.p[dynp::limit] == 0.f,
+           "migration: a 1.8 Punch loads as Compressor, Style Punch, Makeup = Gain, Clip and Auto kept");
+    const float oldReduction = 14.f * 0.75f;   // -6 dBFS is 14 dB over -20 dB, at 4:1, past the 1 dB knee
+    const float newReduction = compressorReductionDb (punch.p[dynp::compress], 1, -6.f);
+    std::printf ("migrated Punch: %.2f dB of reduction at -6 dBFS, was %.2f dB\n", newReduction, oldReduction);
+    CHECK (std::abs (newReduction - oldReduction) < 2.f, "migration: Compress gives the old reduction at -6 dBFS within 2 dB");
+
+    // 1.8 OTT: Depth 70 %, Time 40 %, band gains, Output +12 dB at index 5
+    SharedProject i;
+    const auto& ott = loadOldSlot (i, "3,3,1,0.7,0.4,0.6,0.5,0.5,0.833333,0,1", "", 3);
+    CHECK (ott.mode == 1 && ott.p[ottp::depth] == 0.7f && ott.p[ottp::time] == 0.4f && ott.p[dynp::up] == 1.f && ott.p[dynp::down] == 1.f
+               && ott.p[dynp::makeup] == 0.833333f && ott.p[dynp::clip] == 0.f && ott.p[dynp::autoGain] == 0.f
+               && ott.p[dynp::limit] == 0.f && ott.p[dynp::mix] == 1.f,
+           "migration: a 1.8 OTT keeps Depth and Time, Makeup = Output, Clip and Auto off");
 }
 
 // A save re-uses the encoded audio of loops that have not changed since the last one.

@@ -497,6 +497,44 @@ juce::ValueTree SharedProject::toValueTree() const
     return t;
 }
 
+// 1.0-1.8 Dynamics (Smooth, Punch, Natural, OTT) as 1.9's Compressor or OTT.
+static void migrateDynamics (FxSlot& s, int savedMode)
+{
+    const auto old = s.p;
+    if (savedMode >= 3)                 // OTT: index 5 held Output, now Makeup at 4; the band gains (2-4) go
+    {
+        s.mode = 1;
+        s.p[ottp::depth] = old[0];
+        s.p[ottp::time] = old[1];
+        s.p[dynp::makeup] = old[5];
+        s.p[dynp::clip] = 0.f;
+        s.p[dynp::autoGain] = 0.f;
+    }
+    else                                // Smooth, Punch, Natural: a style now; Threshold and Ratio become Compress
+    {
+        s.mode = 0;
+        const int style = juce::jlimit (0, 2, savedMode);
+        s.p[dynp::style] = (float) style * 0.5f;
+        // the old curve at -6 dBFS: threshold -48..0 dB, ratio 1..20, the mode's knee (12, 1, 6 dB)
+        const float knee[3] { 12.f, 1.f, 6.f };
+        const float over = -6.f - (-48.f + 48.f * old[0]), slope = 1.f - 1.f / (1.f + 19.f * old[1]);
+        float want = 0.f;
+        if (over >= knee[style] * 0.5f)       want = over * slope;
+        else if (over > -knee[style] * 0.5f)  want = slope * (over + knee[style] * 0.5f) * (over + knee[style] * 0.5f) / (2.f * knee[style]);
+        float lo = 0.f, hi = 1.f;           // the reduction grows with Compress
+        for (int i = 0; i < 20; ++i)
+        {
+            const float mid = 0.5f * (lo + hi);
+            (compressorReductionDb (mid, style, -6.f) < want ? lo : hi) = mid;
+        }
+        s.p[dynp::compress] = 0.5f * (lo + hi);
+        // Makeup = the old Gain (same index and range); Clip, Auto and Mix keep theirs
+    }
+    s.p[dynp::up] = 1.f;
+    s.p[dynp::down] = 1.f;
+    s.p[dynp::limit] = 0.f;
+}
+
 // Brings a slot saved by an older version to what its knobs mean now. Version 2 is 1.0-1.7, 3 is 1.8, 4 is 1.9.
 static void migrateSlot (FxSlot& s, int fromVersion, int savedMode)
 {
@@ -505,6 +543,7 @@ static void migrateSlot (FxSlot& s, int fromVersion, int savedMode)
         s.p[filterp::sync] = 1.f;       // the LFO always followed the tempo
         s.p[filterp::mix] = 1.f;        // Mix is gone (its default was 100 %)
     }
+    if (fromVersion < 4 && s.type == FxType::Dynamics) migrateDynamics (s, savedMode);
     if (fromVersion >= 3) return;
     if (s.type == FxType::Delay)
     {

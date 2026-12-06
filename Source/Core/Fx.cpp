@@ -254,6 +254,25 @@ float filterResponseDb (float morphKnob, float resKnob, float cutoffHz, float hz
     return (float) juce::jmax (-60.0, 20.0 * std::log10 (std::abs (y) + 1.0e-12));
 }
 
+int dynamicsStyle (float knob) noexcept { return juce::jlimit (0, 2, juce::roundToInt (knob * 2.f)); }
+
+// A soft-knee curve: the reduction in dB at `over` dB above the threshold.
+static float kneeReduction (float over, float slope, float knee) noexcept
+{
+    if (over >= knee * 0.5f) return over * slope;
+    if (over > -knee * 0.5f) return slope * (over + knee * 0.5f) * (over + knee * 0.5f) / (2.f * knee);
+    return 0.f;
+}
+
+static constexpr float kStyleKnee[3] { 12.f, 1.f, 6.f };              // Smooth, Punch, Natural (the 1.0-1.8 modes)
+static constexpr double kStyleAttack[3] { 2.5, 1.0, 1.5 }, kStyleRelease[3] { 1.8, 0.7, 1.0 };
+
+float compressorReductionDb (float compressKnob, int style, float inputDb) noexcept
+{
+    const float c = juce::jlimit (0.f, 1.f, compressKnob);
+    return kneeReduction (inputDb + 36.f * c, 1.f - 1.f / (1.f + 7.f * c), kStyleKnee[juce::jlimit (0, 2, style)]);
+}
+
 float distortionCurve (int mode, float drive, float x) noexcept
 {
     if (mode == 5) return crushLevel (x, crushSteps (drive));
@@ -359,6 +378,9 @@ struct FxProcessor::State
     // dynamics
     Detector band[3], comp;
     juce::dsp::LinkwitzRileyFilter<float> xLow, xHigh;
+    float autoIn = 0.f, autoOut = 0.f, autoDb = 0.f;    // Auto: the level before and after, as power
+    float limitEnv = 0.f;
+    float blockReduction = 0.f, bandDb[3] {};           // for the display
 
     // distortion
     float tone[2] {}, dcIn[2] {}, dcOut[2] {}, held[2] {};
@@ -404,6 +426,8 @@ struct FxProcessor::State
         convFill = fdlPos = 0;
         for (auto& b : band) b.env = 0.f;
         comp.env = 0.f;
+        autoIn = autoOut = autoDb = limitEnv = blockReduction = 0.f;
+        bandDb[0] = bandDb[1] = bandDb[2] = 0.f;
         xLow.reset();
         xHigh.reset();
         for (int c = 0; c < 2; ++c) tone[c] = dcIn[c] = dcOut[c] = held[c] = 0.f;
@@ -645,80 +669,97 @@ struct FxProcessor::State
     //==========================================================================
     void dynamics (const FxSlot& s, float* l, float* r, int n)
     {
+        const bool ottMode = mode == 1;
+        const int style = dynamicsStyle (s.p[dynp::style]);
+        const float compress = s.p[dynp::compress];
+        // the 1.0-1.8 Attack and Release knobs at their defaults, scaled by the style as the old modes were
+        const float att = smoothCoef (15.085 * 0.001 * kStyleAttack[style], sr);
+        const float rel = smoothCoef (157.5 * 0.001 * kStyleRelease[style], sr);
+        const double time = 0.25 + 2.0 * s.p[ottp::time];
+        const float ottAtt = smoothCoef (0.006 * time, sr), ottRel = smoothCoef (0.09 * time, sr);
+        const float depth = s.p[ottp::depth], up = s.p[dynp::up], down = s.p[dynp::down];
+        const float makeupDb = lin (s.p[dynp::makeup], -18.f, 18.f);
+        const bool autoOn = s.p[dynp::autoGain] >= 0.5f, clip = s.p[dynp::clip] >= 0.5f;
+        const float limit = s.p[dynp::limit], drive = dbGain (12.f * limit);
         const float mix = s.p[kMixParam];
-        if (mode == 3) { ott (s, l, r, n, mix); return; }
-
-        const float thresh = lin (s.p[0], -48.f, 0.f);
-        const float ratio = lin (s.p[1], 1.f, 20.f);
-        const double attScale = mode == 0 ? 2.5 : mode == 1 ? 1.0 : 1.5;
-        const double relScale = mode == 0 ? 1.8 : mode == 1 ? 0.7 : 1.0;
-        const float att = smoothCoef (lin (s.p[2], 0.1f, 100.f) * 0.001 * attScale, sr);
-        const float rel = smoothCoef (lin (s.p[3], 10.f, 600.f) * 0.001 * relScale, sr);
-        const float knee = mode == 0 ? 12.f : mode == 1 ? 1.f : 6.f;
-        const bool clip = s.p[5] >= 0.5f;
-        const float slope = 1.f - 1.f / ratio;
-        const float makeup = lin (s.p[4], -18.f, 18.f) + (s.p[6] >= 0.5f ? -thresh * slope * 0.5f : 0.f);
+        const float autoCo = smoothCoef (1.0, sr);
+        const float limitRelease = std::exp (-1.f / (float) (0.05 * sr));
+        blockReduction = 0.f;
 
         for (int i = 0; i < n; ++i)
         {
-            const float level = juce::jmax (std::abs (l[i]), std::abs (r[i]));
-            const float db = 20.f * std::log10 (comp.run (level, att, rel) + 1.0e-9f);
-            const float over = db - thresh;
-            float reduction = 0.f;
-            if (over >= knee * 0.5f)       reduction = over * slope;
-            else if (over > -knee * 0.5f)  reduction = slope * (over + knee * 0.5f) * (over + knee * 0.5f) / (2.f * knee);
-            const float g = dbGain (makeup - reduction);
+            const float inL = l[i], inR = r[i];
+            float wl, wr;
+            if (ottMode)
+            {
+                float bands[3][2];
+                const float in[2] { inL, inR };
+                for (int c = 0; c < 2; ++c)
+                {
+                    float low, rest;
+                    xLow.processSample (c, in[c], low, rest);
+                    bands[0][c] = low;
+                    xHigh.processSample (c, rest, bands[1][c], bands[2][c]);
+                }
+                wl = wr = 0.f;
+                for (int b = 0; b < 3; ++b)
+                {
+                    const float level = juce::jmax (std::abs (bands[b][0]), std::abs (bands[b][1]));
+                    // never boost on a stale envelope: a fresh transient counts at once
+                    const float tracked = juce::jmax (band[b].run (level, ottAtt, ottRel), 0.7f * level);
+                    const float db = 20.f * std::log10 (tracked + 1.0e-9f);
+                    float gainDb = 0.f;
+                    if (db > -18.f)      gainDb = (-18.f - db) * 0.75f * down;                                         // downward
+                    else if (db > -70.f) gainDb = juce::jmin (24.f, (-30.f - db) > 0.f ? (-30.f - db) * 0.6f : 0.f) * up;  // upward
+                    bandDb[b] = gainDb * depth;
+                    const float g = dbGain (bandDb[b]);
+                    wl += bands[b][0] * g;
+                    wr += bands[b][1] * g;
+                }
+            }
+            else
+            {
+                const float level = juce::jmax (std::abs (inL), std::abs (inR));
+                const float db = 20.f * std::log10 (comp.run (level, att, rel) + 1.0e-9f);
+                const float reduction = compressorReductionDb (compress, style, db);
+                blockReduction = juce::jmax (blockReduction, reduction);
+                const float g = dbGain (-reduction);
+                wl = inL * g;
+                wr = inR * g;
+            }
 
-            float wl = l[i] * g, wr = r[i] * g;
-            if (clip) { wl = juce::jlimit (-1.f, 1.f, wl); wr = juce::jlimit (-1.f, 1.f, wr); }
-            l[i] += mix * (wl - l[i]);
-            r[i] += mix * (wr - r[i]);
+            // Auto: make up what the compression took, slowly, while there is something to measure
+            autoIn += autoCo * (0.5f * (inL * inL + inR * inR) - autoIn);
+            autoOut += autoCo * (0.5f * (wl * wl + wr * wr) - autoOut);
+            if (autoIn > 1.0e-6f)
+                autoDb = juce::jlimit (-12.f, 12.f, 10.f * std::log10 (autoIn / juce::jmax (autoOut, 1.0e-12f)));
+            const float g = dbGain (makeupDb + (autoOn ? autoDb : 0.f)) * drive;
+            wl *= g;
+            wr *= g;
+
+            if (clip)
+            {
+                wl = juce::jlimit (-1.f, 1.f, wl);
+                wr = juce::jlimit (-1.f, 1.f, wr);
+            }
+            else if (limit > 0.f)
+            {
+                // instant attack: the envelope is never below this sample's peak, so nothing passes 1.0
+                limitEnv = juce::jmax (juce::jmax (std::abs (wl), std::abs (wr)), limitEnv * limitRelease);
+                if (limitEnv > 1.f)
+                {
+                    wl /= limitEnv;
+                    wr /= limitEnv;
+                }
+            }
+            l[i] = inL + mix * (wl - inL);
+            r[i] = inR + mix * (wr - inR);
         }
-    }
-
-    // Three bands, each squashed from both sides towards a target level.
-    void ott (const FxSlot& s, float* l, float* r, int n, float mix)
-    {
-        const float depth = s.p[0];
-        const double time = 0.25 + 2.0 * s.p[1];
-        const float att = smoothCoef (0.006 * time, sr), rel = smoothCoef (0.09 * time, sr);
-        const float gains[3] { dbGain (lin (s.p[2], -12.f, 12.f)), dbGain (lin (s.p[3], -12.f, 12.f)),
-                               dbGain (lin (s.p[4], -12.f, 12.f)) };
-        const float output = dbGain (lin (s.p[5], -18.f, 18.f));
-
-        for (int i = 0; i < n; ++i)
+        if (ottMode)
         {
-            float bands[3][2];
-            const float in[2] { l[i], r[i] };
-            for (int c = 0; c < 2; ++c)
-            {
-                float low, rest;
-                xLow.processSample (c, in[c], low, rest);
-                bands[0][c] = low;
-                xHigh.processSample (c, rest, bands[1][c], bands[2][c]);
-            }
-
-            float wl = 0.f, wr = 0.f;
-            for (int b = 0; b < 3; ++b)
-            {
-                const float level = juce::jmax (std::abs (bands[b][0]), std::abs (bands[b][1]));
-                // never boost on a stale envelope: a fresh transient counts at once
-                const float tracked = juce::jmax (band[b].run (level, att, rel), 0.7f * level);
-                const float db = 20.f * std::log10 (tracked + 1.0e-9f);
-                float gainDb = 0.f;
-                if (db > -18.f)      gainDb = (-18.f - db) * 0.75f;                                   // downward
-                else if (db > -70.f) gainDb = juce::jmin (24.f, (-30.f - db) > 0.f ? (-30.f - db) * 0.6f : 0.f);  // upward
-                const float g = dbGain (gainDb * depth) * gains[b];
-                wl += bands[b][0] * g;
-                wr += bands[b][1] * g;
-            }
-            wl *= output;
-            wr *= output;
-            l[i] += mix * (wl - l[i]);
-            r[i] += mix * (wr - r[i]);
+            xLow.snapToZero();
+            xHigh.snapToZero();
         }
-        xLow.snapToZero();
-        xHigh.snapToZero();
     }
 
     //==========================================================================
@@ -1090,6 +1131,10 @@ void FxProcessor::process (const FxSlot& slot, float* l, float* r, int n, const 
     }
     shown.phase.store (slot.type == FxType::Shaper ? s.displayPhase : -1.f, std::memory_order_relaxed);
     shown.cutoff.store (slot.type == FxType::Filter ? s.filterHz : -1.f, std::memory_order_relaxed);
+    const bool dyn = slot.type == FxType::Dynamics;
+    shown.reduction.store (dyn && s.mode == 0 ? s.blockReduction : 0.f, std::memory_order_relaxed);
+    for (int b = 0; b < 3; ++b)
+        shown.bands[(size_t) b].store (dyn && s.mode == 1 ? s.bandDb[b] : 0.f, std::memory_order_relaxed);
 
     bool finite = true;
     for (int i = 0; i < n && finite; ++i)
