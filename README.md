@@ -7,7 +7,7 @@ Load up to four loops. SampleSlicerX slices them, stretches them to the host tem
 No third-party samples are included. Everything you hear comes from your own files, apart from the built-in synthesised guide drums.
 
 
-Every control, gesture and setting is explained in the **[User Manual](docs/manual/SampleSlicerX-Manual.md)**.
+Every control, gesture and setting is explained in the **[User Manual](docs/manual/SampleSlicerX-Manual.md)** ([PDF](docs/manual/SampleSlicerX-Manual-1.12.0.pdf)).
 ## Features
 
 **Loops**
