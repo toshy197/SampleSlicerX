@@ -153,12 +153,14 @@ struct Root : juce::Component, juce::DragAndDropContainer, juce::FileDragAndDrop
 
     int panelTop() const { return ctx.selectedLoop < 0 ? kPanelTop : kTallPanelTop; }
 
-    // The wordmark in the footer, centred where the 1.7 CHOPCORN one was (x 597), 3 px a square.
-    static constexpr float kWordmarkCell = 3.f;
-    static juce::Point<float> wordmarkAt()
+    // 1.11.1: "SampleSlicerX" as written, in Departure Mono at three times its 11 px design size (crisp pixels),
+    // centred on x 597 in the footer (the owner's pick: the face of the loop names)
+    static juce::Font wordmarkFont()
     {
-        return { 597.f - std::round ((float) pixelTextCells (kWordmark) * kWordmarkCell * 0.5f), (float) kBarTop + 22.f };
+        return juce::Font (juce::FontOptions (typeface (Weight::regular, 0.f)).withHeight (33.f));
     }
+    static juce::Rectangle<int> wordmarkArea() { return { 597 - 160, kBarTop + 1, 320, kHeight - kBarTop - 1 }; }
+
 
     explicit Root (ChopShopProcessor& p);
 
@@ -178,6 +180,13 @@ struct Root : juce::Component, juce::DragAndDropContainer, juce::FileDragAndDrop
     void tick();
 
     void resized() override;
+    // 1.11.1: in loop settings a click on the stage outside the loop panel goes back to the main screen;
+    // only the circles' own area did that before, so a click right of the panel did nothing
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (ctx.selectedLoop >= 0 && e.y < panelTop() && ! loopPanel.getBounds().contains (e.getPosition()))
+            selectLoop (-1);
+    }
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int x, int y) override;
 };

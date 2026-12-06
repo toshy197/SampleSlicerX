@@ -93,9 +93,9 @@ Circle:
 | Loop tool bar | 531,455 218 x 32 | swap 543, S 581, M 618, trash 655, divider 684, sliders 710 (all y 463, 16 px) |
 | Caption "Complex · 130 BPM · E Min" | centred, y 500 | |
 
-Several loops (`Orbs::orbBounds`, in the 700 x 420 stage at 290,100): one or two side by side as above; since 1.10 three as a triangle (one centred on top, two below) and four as a 2 x 2 grid, 14 px apart in a row, 38 px between rows, 12 px kept at the top for the corner marks (about 170 px across). Under three or four the line was the loop's name alone, shortened with "...". Since 1.11, as the original: no line under any circle. Pointing at a circle shows the tool strip (218 x 32, centred on the circle's bottom edge, 14 px up) and under it, 3 px below, a box 24 px high with the name (10 pt semibold, `text`) and "130 BPM · E Min" (9.5 pt, `dim`), 12 px padding, kept inside the stage. The delete button turns the strip into a question box 34 px high at the same centre: Delete "name"? (10 pt semibold), then Cancel (chip) and Delete (box), 60 px each.
+Several loops (`Orbs::orbBounds`, in the 700 x 420 stage at 290,100): one or two side by side as above; since 1.10 three as a triangle (one centred on top, two below) and four as a 2 x 2 grid, 14 px apart in a row, 38 px between rows, 12 px kept at the top for the corner marks (about 170 px across). Under three or four the line was the loop's name alone, shortened with "...". Since 1.11, as the original: no line under any circle. Pointing at a circle shows the tool strip (1.11.1: 164 x 26, buttons 29 px 30 apart, settings at +131; centred on the circle's bottom edge, 9 px up; 1.11.0: 218 x 32) and under it, 3 px below, a box 22 px high (at most 260 wide) with the name (10 pt semibold, `text`) and "130 BPM · E Min" (9.5 pt, `dim`), 12 px padding, kept inside the stage. The delete button turns the strip into a question box 28 px high at the same centre: Delete "name"? (10 pt semibold), then Cancel (chip) and Delete (box), 60 px each.
 
-Sunflower layout: slice *i* (1-based) sits at radius `11.23 * sqrt(i - 0.5)` px from the centre and angle `(i - 1) * 137.5°`, clockwise from 3 o'clock. With 219 slices the outermost dot is at 0.45 of the circle's width.
+Sunflower layout: slice *i* (1-based) sits at radius `11.23 * sqrt(i - 0.5)` px from the centre and angle `(i - 1) * 137.5°`, clockwise from 3 o'clock. With 219 slices the outermost dot is at 0.45 of the circle's width. Since 1.11.1 the spread is squeezed into an oval: x scaled by 0.45 and y by 0.38 of the diameter, centre raised 0.06 of the diameter, so the lowest 18 % of the circle (where the tool strip stands) holds no dot.
 
 Performance (right):
 
@@ -156,7 +156,7 @@ Under the lane:
 | Sequence tab (selected) | 59,716 106 x 44; accent line 66 x 2 at 79,716; text 81,732 |
 | Keyboard | 190,732 |
 | Effects | 292,732 |
-| Wordmark ("CHOPSHOP" in the design; 1.7 to 1.10 "CHOPCORN" in 3 px squares, 5 x 7 a letter, 2 squares apart: 162 x 21 from x 516, centred on y 738; since 1.11 "SAMPLESLICERX", 267 x 21, centred on the same x 597) | 464,726 267 x 27 |
+| Wordmark ("CHOPSHOP" in the design; 1.7 to 1.10 "CHOPCORN" in 3 px squares, 5 x 7 a letter, 2 squares apart: 162 x 21 from x 516, centred on y 738; since 1.11 "SAMPLESLICERX", 267 x 21, centred on the same x 597; since 1.11.1 "SampleSlicerX" in Departure Mono 33 px, about 215 px wide, centred on x 597) | 437,717 320 x 43 |
 | Undo, Redo icons 16 px | 1094,729 and 1146,729 |
 | Clear All | 1174,725 90 x 28 |
 

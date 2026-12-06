@@ -301,7 +301,9 @@ void Backdrop::paint (juce::Graphics& g)
     g.setColour (col::line);
     g.fillRect (0, kBarTop, kWidth, 1);
     drawIcon (g, icons::logo, { 16.f, 730.f, 26.f, 14.f }, col::accent);
-    drawPixelText (g, kWordmark, Root::wordmarkAt(), Root::kWordmarkCell, col::text);
+    g.setColour (col::text);
+    g.setFont (Root::wordmarkFont());
+    g.drawText (kWordmark, Root::wordmarkArea(), juce::Justification::centred, false);
 }
 
 void LoopInfo::paint (juce::Graphics& g)

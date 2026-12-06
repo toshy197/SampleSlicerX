@@ -176,13 +176,17 @@ int main (int argc, char** argv)
         // the wordmark in square pixels: its C stays open where the O is closed
         CHECK (ui::pixelTextCells ("CHOPCORN") == 54 && ui::pixelTextCells ({}) == 0, "the wordmark is 5 cells a letter, 2 between");
         {
-            // 1.11: SAMPLESLICERX, every letter drawn, in the footer between the tabs and Undo
-            bool drawn = juce::String (ui::kWordmark) == "SAMPLESLICERX";
-            for (auto c : juce::String (ui::kWordmark)) drawn = drawn && ui::pixelGlyph (c) != nullptr;
-            const auto at = ui::Root::wordmarkAt();
-            const float right = at.x + (float) ui::pixelTextCells (ui::kWordmark) * ui::Root::kWordmarkCell;
-            std::printf ("wordmark: x %.1f to %.1f\n", at.x, right);
-            CHECK (drawn && at.x >= 357.f + 40.f && right <= 1086.f - 40.f, "the SAMPLESLICERX wordmark is whole and fits the footer");
+            // 1.11.1: "SampleSlicerX" as written, in Departure Mono (the owner's pick: the loop names' face),
+            // centred where the old one was, between the tabs and Undo
+            const auto font = ui::Root::wordmarkFont();
+            const auto area = ui::Root::wordmarkArea();
+            const float w = juce::GlyphArrangement::getStringWidth (font, ui::kWordmark);
+            std::printf ("wordmark: %s, %.1f px wide in %d..%d, %.1f px high\n", font.getTypefaceName().toRawUTF8(), w, area.getX(), area.getRight(),
+                         font.getHeight());
+            CHECK (juce::String (ui::kWordmark) == "SampleSlicerX" && font.getTypefaceName().contains ("Departure")
+                       && w <= (float) area.getWidth() && area.getX() >= 357 + 40 && area.getRight() <= 1086 - 40
+                       && std::abs (area.getCentreX() - 597) <= 1,
+                   "the wordmark reads SampleSlicerX in Departure Mono and fits the footer");
         }
         juce::Image mark (juce::Image::RGB, 200, 40, true);
         {
@@ -965,6 +969,35 @@ int main (int argc, char** argv)
                        && box.getRight() <= orbs.getWidth() && box.getX() >= 0,
                    "the name box sits under the tools");
             CHECK (orbs.shownName (0) == view.loops[0].name && orbs.nameDetails (0).contains ("BPM"), "it holds the name, tempo and key");
+            {
+                // 1.11.1, as the original: the slices keep off the bottom of each circle, where the tools and the
+                // name appear, and the tools are no wider than the circle
+                bool clear = true, inside = true;
+                for (int slot : orbs.loadedSlots())
+                {
+                    const auto b = orbs.orbBounds (slot);
+                    const auto tools = orbs.toolArea (slot).toFloat().expanded (4.f);
+                    for (int i = 0; i < (int) view.loops[(size_t) slot].starts.size(); ++i)
+                    {
+                        const auto p = orbs.dotPosition ({ slot, i });
+                        inside = inside && p.getDistanceFrom (b.getCentre()) <= b.getWidth() * 0.47f;
+                        clear = clear && p.y <= b.getBottom() - b.getWidth() * 0.17f && ! tools.contains (p);
+                        for (int other : orbs.loadedSlots())   // nor under another circle's name
+                            clear = clear && ! orbs.nameBox (other).toFloat().expanded (4.f).contains (p);
+                    }
+                }
+                CHECK (inside && clear, "no slice dot under any circle's tools or name; every dot inside its circle");
+                CHECK (orbs.toolArea (0).getWidth() <= juce::roundToInt (orbs.orbBounds (0).getWidth()) && orbs.toolArea (0).getHeight() <= 26,
+                       "the tools are no wider than a circle of three and at most 26 px high");
+                const auto name = view.loops[0].name;
+                root.ctx.edit ([] (cs::Project& p) { p.loops[0].name = "AETH_Resonate_DnB_Bass_Loop_175BPM_Bmin"; });
+                root.ctx.sync();
+                const auto longBox = orbs.nameBox (0);
+                CHECK (orbs.shownName (0).endsWith ("...") && longBox.getWidth() <= ui::Orbs::kNameBoxMax,
+                       "a long name is shortened; the name box stays at most 260 px");
+                root.ctx.edit ([name] (cs::Project& p) { p.loops[0].name = name; });
+                root.ctx.sync();
+            }
             move (box.getCentre().toFloat());
             CHECK (orbs.hoverSlot == 0, "pointing at the name box keeps the tools");
             auto ink = [&orbs] (juce::Rectangle<int> r)
@@ -1008,6 +1041,30 @@ int main (int argc, char** argv)
         root.closeOverlay();
         click (orbs.tools[ui::Orbs::toolSettings]);
         CHECK (root.ctx.selectedLoop == 1, "hover tools: settings opens the loop panel");
+        {
+            // 1.11.1: a click anywhere above the lower panel but outside the loop panel goes back, right of it too
+            bool back = true;
+            for (auto p : { juce::Point<float> (1220.f, 300.f), juce::Point<float> (1220.f, 540.f), juce::Point<float> (100.f, 300.f) })
+            {
+                root.selectLoop (1);
+                auto* under = root.getComponentAt (p.toInt());
+                if (under == nullptr) { back = false; continue; }
+                const auto local = under->getLocalPoint (&root, p);
+                under->mouseUp (mouse (*under, local, local, {}));
+                back = back && root.ctx.selectedLoop == -1;
+                if (root.ctx.selectedLoop != -1) std::printf ("click at %.0f,%.0f stayed in loop settings\n", p.x, p.y);
+            }
+            CHECK (back, "a click outside the loop panel closes it, on the right too");
+            root.selectLoop (1);
+            const auto inside = root.loopPanel.getBounds().getCentre();
+            auto* under = root.getComponentAt (inside);
+            if (under != nullptr)
+            {
+                const auto local = under->getLocalPoint (&root, inside.toFloat());
+                under->mouseUp (mouse (*under, local, local, {}));
+            }
+            CHECK (root.ctx.selectedLoop == 1, "a click inside the loop panel keeps it open");
+        }
 
         // key: naming is free, matching follows the first loop
         click (root.loopPanel.close);

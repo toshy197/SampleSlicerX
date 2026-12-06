@@ -65,14 +65,16 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
         return { x, (h - 20.f - d) * 0.5f, d, d };   // room below for the loop's line
     }
 
-    // sunflower layout: stable, evenly spread, order = slice order
+    // sunflower layout: stable, evenly spread, order = slice order. 1.11.1, as the original: the dots fill an
+    // oval a little above the centre and leave the circle's bottom (the lowest 18 %) free for the tools and the name.
     juce::Point<float> dotPosition (cs::SliceRef ref) const
     {
         const auto b = orbBounds (ref.loop);
         const int n = juce::jmax (1, (int) ctx.view.loops[(size_t) ref.loop].starts.size());
-        const float radius = b.getWidth() * 0.45f * std::sqrt (((float) ref.slice + 0.5f) / (float) n);
+        const float spread = std::sqrt (((float) ref.slice + 0.5f) / (float) n);
         const float angle = (float) ref.slice * 2.39996323f + (float) ref.loop;
-        return b.getCentre() + juce::Point<float> (std::cos (angle), std::sin (angle)) * radius;
+        const float d = b.getWidth();
+        return { b.getCentreX() + std::cos (angle) * spread * d * 0.45f, b.getCentreY() - 0.06f * d + std::sin (angle) * spread * d * 0.38f };
     }
 
     cs::SliceRef sliceAt (juce::Point<float> p) const
@@ -96,17 +98,20 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
         return -1;
     }
 
-    // The strip of buttons across the bottom edge of a circle.
+    // The strip of buttons across the bottom edge of a circle. 1.11.1: 164 x 26 (was 218 x 32), so it is no wider than
+    // a circle of three or four; it stands over the circle's free bottom, from 22 px above its edge to 4 px below.
+    static constexpr int kToolW = 29, kToolStep = 30, kSettingsX = 131;
     juce::Rectangle<int> toolArea (int slot) const
     {
         const auto b = orbBounds (slot);
-        return juce::Rectangle<int> (218, 32).withCentre ({ juce::roundToInt (b.getCentreX()), juce::roundToInt (b.getBottom()) - 14 });
+        return juce::Rectangle<int> (164, 26).withCentre ({ juce::roundToInt (b.getCentreX()), juce::roundToInt (b.getBottom()) - 9 });
     }
 
     // 1.11, as the original: the delete button asks first, in the strip's place: Delete "name"? [Cancel] [Delete].
     int confirming = -1;                 // the loop the question is about, or -1
     Btn cancelDelete { "Cancel", {} }, confirmDelete { "Delete", {} };
     static constexpr int kAnswerW = 60;
+    static constexpr int kNameBoxMax = 260;
 
     juce::String confirmText (int slot) const
     {
@@ -117,7 +122,7 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
     juce::Rectangle<int> confirmArea (int slot) const
     {
         const int w = juce::GlyphArrangement::getStringWidthInt (pt (10.f, Weight::semibold), confirmText (slot)) + 24 + 2 * kAnswerW + 8;
-        return juce::Rectangle<int> (w, 34).withCentre (toolArea (slot).getCentre());
+        return juce::Rectangle<int> (w, 28).withCentre (toolArea (slot).getCentre());
     }
     // what stands across the circle's bottom edge now: the tools, or the question
     juce::Rectangle<int> stripArea (int slot) const { return confirming == slot ? confirmArea (slot) : toolArea (slot); }
@@ -131,7 +136,8 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
     }
     juce::String shownName (int slot) const
     {
-        const float room = (float) getWidth() - 40.f - (float) juce::GlyphArrangement::getStringWidthInt (pt (9.5f), nameDetails (slot));
+        const float room = (float) juce::jmin (kNameBoxMax, getWidth()) - 32.f
+                           - (float) juce::GlyphArrangement::getStringWidthInt (pt (9.5f), nameDetails (slot));
         const auto font = pt (10.f, Weight::semibold);
         auto name = ctx.view.loops[(size_t) slot].name;
         if (juce::GlyphArrangement::getStringWidth (font, name) <= room) return name;
@@ -145,7 +151,7 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
                       + juce::GlyphArrangement::getStringWidthInt (pt (9.5f), nameDetails (slot)) + 32;
         const auto strip = stripArea (slot);
         const int x = juce::jlimit (0, juce::jmax (0, getWidth() - w), strip.getCentreX() - w / 2);
-        return { x, strip.getBottom() + 3, w, 24 };
+        return { x, strip.getBottom() + 3, w, 22 };
     }
 
     // "name · Slice 3 · 0.20 s"
@@ -339,7 +345,7 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
                 const auto t = toolArea (hoverSlot).toFloat();
                 rbox (g, t, col::panel);
                 g.setColour (col::line);
-                g.fillRect (t.getX() + 153.f, t.getY() + 8.f, 1.f, t.getHeight() - 16.f);
+                g.fillRect (t.getX() + (float) kSettingsX - 4.f, t.getY() + 6.f, 1.f, t.getHeight() - 12.f);
             }
             const auto box = nameBox (hoverSlot);
             rbox (g, box.toFloat(), col::panel);
@@ -430,13 +436,13 @@ private:
             auto& t = tools[(size_t) i];
             t.setVisible (shown && ! asking);
             if (shown)
-                t.setBounds (area.getX() + (i == toolSettings ? 169 : 2 + i * 38), area.getY() + 3, 36, area.getHeight() - 6);
+                t.setBounds (area.getX() + (i == toolSettings ? kSettingsX : 3 + i * kToolStep), area.getY() + 2, kToolW, area.getHeight() - 4);
         }
         cancelDelete.setVisible (asking);
         confirmDelete.setVisible (asking);
         if (asking)
         {
-            const auto q = confirmArea (hoverSlot).reduced (4);
+            const auto q = confirmArea (hoverSlot).reduced (3);
             confirmDelete.setBounds (q.getRight() - kAnswerW, q.getY(), kAnswerW, q.getHeight());
             cancelDelete.setBounds (q.getRight() - 2 * kAnswerW - 4, q.getY(), kAnswerW, q.getHeight());
         }

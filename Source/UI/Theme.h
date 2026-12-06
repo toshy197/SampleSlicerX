@@ -185,8 +185,9 @@ inline Theme activeTheme;   // what col:: reads; change it with setTheme. The ed
 // The product and its version, as Settings shows them; the number is CMake's project version.
 inline juce::String versionText() { return "SampleSlicerX " + juce::String (CHOPSHOP_VERSION); }
 
-// The wordmark in the footer (1.11; CHOPCORN from 1.7 to 1.10).
-inline constexpr const char* kWordmark = "SAMPLESLICERX";
+// The wordmark in the footer: 1.11.1 "SampleSlicerX" in Departure Mono; 1.11.0 SAMPLESLICERX and 1.7 to 1.10
+// CHOPCORN in square pixels (drawPixelText, kept for the test of its letters).
+inline constexpr const char* kWordmark = "SampleSlicerX";
 
 // Makes the named theme active (any case); an unknown name gives the default. False if unknown.
 inline bool setTheme (const juce::String& name)

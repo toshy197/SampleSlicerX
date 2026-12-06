@@ -207,3 +207,10 @@ The design is `docs/superpowers/specs/2026-12-06-effects-1.10-design.md`, approv
 - **Themes**: Koke, Ruri, Plum ember and Leaf blur removed (the owner's choice); eleven remain in the old order. A saved removed theme opens Fuji morning, as an unknown name always did.
 - **About** shows the version alone (the owner found the font list too much). The SIL Open Font License asks that the licence travel with the fonts, so the three licence files are copied into the VST3 bundle's `Contents/Resources` at build time.
 - **The settings button is a gear** (drawn here, eight teeth and a hub, in the icons' 1.6 px line style); the keyboard's reset keeps the refresh icon.
+
+### 1.11.1 (the owner's notes on 1.11.0)
+
+- **The slices keep off the bottom of each circle**, as the original's do: the dots fill an oval a little above the centre (45 % of the diameter across, 38 % down, 6 % up) and leave the lowest 18 % free. The tool strip stands there, from 22 px above the edge to 4 px below, so it covers no dot. Old layouts move the dots a little; nothing is saved by position.
+- **A smaller tool strip**: 164 x 26 (was 218 x 32), buttons 29 px, so it is no wider than a circle of three or four. The delete question is 28 px high at the same place. The name box is at most 260 px; a longer name is shortened with "...".
+- **A click right of the loop panel goes back**: in loop settings a click anywhere on the stage outside the panel returns to the main screen. Only the circles' own area (left of x 790) did so before.
+- **The wordmark reads SampleSlicerX**, as written, in Departure Mono (the face of the loop names, the owner's pick) at 33 px, three times its design size, so its pixels stay whole at 100 %. The square-pixel letters (`drawPixelText`) are no longer drawn; the footer mark stays SX in squares.
