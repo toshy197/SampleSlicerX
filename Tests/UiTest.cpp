@@ -1492,6 +1492,65 @@ int main (int argc, char** argv)
             ed.readPhase = nullptr;
             card.chooseType (FxType::None);
         }
+        // 1.9: the Filter graph. The point sets Cutoff (across) and Res (up); the curve follows the moving cutoff
+        {
+            auto& card = *fx.slots[0];
+            auto now = [&view] () -> const cs::FxSlot& { return view.chains[2].slots[0]; };
+            card.chooseType (FxType::Filter);
+            auto& g = card.filter;
+            CHECK (g.isVisible() && g.getBounds() == card.graphArea() && ! card.range.isVisible() && ! card.curve.isVisible(),
+                   "Filter shows its graph");
+            const float c0 = now().p[filterp::cutoff], r0 = now().p[filterp::res];
+            drag (g, g.handle(), g.handle() + juce::Point<float> (20.f, -15.f));
+            CHECK (now().p[filterp::cutoff] > c0 + 0.01f && now().p[filterp::res] > r0 + 0.05f,
+                   "dragging the handle right raises Cutoff, up raises Res");
+            bool inside = true;
+            for (auto [res, morph] : { std::pair<float, float> { 1.f, 0.f }, { 0.f, 1.f }, { 1.f, 1.f }, { 0.f, 0.f } })
+                for (float cut : { 0.f, 1.f })
+                {
+                    root.ctx.edit ([=] (cs::Project& p) { auto& s = p.chains[2].slots[0]; s.p[filterp::res] = res; s.p[filterp::morph] = morph; s.p[filterp::cutoff] = cut; });
+                    card.refresh();
+                    inside = inside && g.getLocalBounds().toFloat().reduced (2.f).contains (g.handle());
+                }
+            CHECK (inside, "the handle stays inside the graph");
+            doubleClick (g, g.handle());
+            CHECK (now().p[filterp::cutoff] == fxInfo (FxType::Filter, 0).params[filterp::cutoff].def
+                       && now().p[filterp::res] == fxInfo (FxType::Filter, 0).params[filterp::res].def,
+                   "double-click resets Cutoff and Res");
+            for (int size : { 3, 12 })   // Review Focus 5
+            {
+                editor->setSize (ui::kWidth * size / 4, ui::kHeight * size / 4);
+                const float before = now().p[filterp::cutoff];
+                drag (g, g.handle(), g.handle() + juce::Point<float> (15.f, 0.f));
+                CHECK (now().p[filterp::cutoff] > before, ("the filter handle drags at " + juce::String (size * 25) + " %").toRawUTF8());
+            }
+            editor->setSize (ui::kWidth, ui::kHeight);
+
+            float shown = 500.f;
+            g.readCutoff = [&shown] { return shown; };
+            editor->setAnimations (true);
+            root.tick();
+            const float at500 = g.handle().x;
+            shown = 4000.f;
+            root.tick();
+            CHECK (g.handle().x > at500 + 20.f, "the curve follows the moving cutoff");
+            int asked = g.repaintsAsked;
+            editor->setAnimations (false);
+            for (int i = 0; i < 30; ++i) { shown = 300.f + 100.f * (float) i; root.tick(); }
+            CHECK (g.repaintsAsked == asked, "Animations off: 30 ticks repaint the filter 0 times");
+            editor->setAnimations (true);
+            root.tick();
+            asked = g.repaintsAsked;
+            root.tick();
+            root.tick();
+            CHECK (g.repaintsAsked == asked, "a cutoff that did not move repaints nothing");
+            shown = -1.f;
+            root.tick();
+            CHECK (std::abs (g.handle().x - g.axis().xOf (g.knobHz())) < 0.5f, "display -1: the curve sits at the knob");
+            g.readCutoff = nullptr;
+            card.chooseType (FxType::None);
+        }
+
         fx.slots[0]->chooseType (FxType::Dynamics);
         fx.slots[1]->chooseType (FxType::Filter);
         fx.slots[2]->chooseType (FxType::Shaper);

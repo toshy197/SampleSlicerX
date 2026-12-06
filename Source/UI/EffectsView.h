@@ -6,6 +6,15 @@
 
 namespace ui
 {
+// A live display draws only where it can be seen: it and every parent below the window are visible
+// (the host shows the window; its timer stops when it closes).
+inline bool canBeSeen (const juce::Component& from)
+{
+    for (const juce::Component* c = &from; c->getParentComponent() != nullptr; c = c->getParentComponent())
+        if (! c->isVisible()) return false;
+    return true;
+}
+
 // The shaper's volume curve on the card's graph box (1.8). Click adds a point, drag moves it, double-click
 // removes it; a click on a point selects it for the Curve knob. Editing a preset's points copies the preset
 // into Custom and switches the mode, in one undo step. With Animations on, a line shows where the shape plays.
@@ -71,10 +80,7 @@ struct CurveEditor : juce::Component
     // The editor's timer: repaint only when the phase moved, and only where it can be seen.
     void tick()
     {
-        if (! ui::animations) return;
-        // this and every parent below the window (the host shows the window; its timer stops when it closes)
-        for (const juce::Component* c = this; c->getParentComponent() != nullptr; c = c->getParentComponent())
-            if (! c->isVisible()) return;
+        if (! ui::animations || ! canBeSeen (*this)) return;
         const float phase = readPhase ? readPhase() : ctx.proc.fxDisplay (chain, slot).phase.load (std::memory_order_relaxed);
         if (std::abs (phase - shownPhase) < 1.0e-4f) return;
         shownPhase = phase;
@@ -283,6 +289,133 @@ struct RangeGraph : SlotGraph
     }
 };
 
+// A graph that also shows what the audio thread plays (1.9): its tick() reads the slot's display on the editor's
+// timer and repaints only with Animations on, where it can be seen, and when what it shows moved.
+struct LiveGraph : SlotGraph
+{
+    int repaintsAsked = 0;   // the UI test counts them
+    using SlotGraph::SlotGraph;
+    bool canBeSeen() const   { return ui::canBeSeen (*this); }
+    bool live() const        { return ui::animations && canBeSeen(); }
+    void askRepaint()        { ++repaintsAsked; repaint(); }
+    virtual void tick() {}
+};
+
+// Filter: the response at the current Morph and Res, a line at the Cutoff knob and a point on the curve.
+// Dragging the point sets Cutoff (across) and Res (up); double-click resets both. With Animations on the curve
+// and the point follow the cutoff the envelope and the LFO play.
+struct FilterGraph : LiveGraph
+{
+    std::function<float()> readCutoff;   // for tests; otherwise the processor's display
+    float shownCutoff = -1.f;            // Hz; -1: the knob's
+    float downRes = 0.f, downY = 0.f;
+    bool dragging = false;
+
+    using LiveGraph::LiveGraph;
+
+    FreqAxis axis() const { return { getLocalBounds().toFloat() }; }
+    // +24 dB at the top to -24 dB at the bottom, 4 px in
+    float yOf (float db) const
+    {
+        const auto r = getLocalBounds().toFloat();
+        return r.getY() + 4.f + (r.getHeight() - 8.f) * juce::jlimit (0.f, 1.f, (24.f - db) / 48.f);
+    }
+    float knobHz() const
+    {
+        const auto& pi = cs::fxParam (fx(), cs::filterp::cutoff);
+        return pi.lo * std::pow (pi.hi / pi.lo, fx().p[cs::filterp::cutoff]);
+    }
+    float playedHz() const { return ui::animations && shownCutoff > 0.f ? shownCutoff : knobHz(); }
+    float dbAt (float hz) const
+    {
+        return cs::filterResponseDb (fx().p[cs::filterp::morph], fx().p[cs::filterp::res], playedHz(), hz);
+    }
+    juce::Point<float> handle() const
+    {
+        const float hz = playedHz();
+        return { axis().xOf (hz), yOf (dbAt (hz)) };
+    }
+
+    void tick() override
+    {
+        if (! live()) return;
+        const float c = readCutoff ? readCutoff() : ctx.proc.fxDisplay (chain, slot).cutoff.load (std::memory_order_relaxed);
+        const bool moved = (c > 0.f) != (shownCutoff > 0.f) || (c > 0.f && std::abs (c / shownCutoff - 1.f) > 0.005f);
+        if (! moved) return;
+        shownCutoff = c > 0.f ? c : -1.f;
+        askRepaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto a = axis();
+        const auto r = a.r;
+        rbox (g, r, col::field, col::line, 3.f);
+        a.drawGrid (g);
+        g.setColour (col::faint);   // 0 dB, dotted
+        for (float x = r.getX() + 3.f; x < r.getRight() - 3.f; x += 4.f) g.fillRect (x, yOf (0.f), 1.5f, 1.f);
+        g.setColour (col::faint.withAlpha (0.8f));   // the Cutoff knob
+        g.fillRect (a.xOf (knobHz()), r.getY() + 1.f, 1.f, r.getHeight() - 2.f);
+        juce::Path line;
+        for (float x = r.getX() + 2.f; x <= r.getRight() - 2.f; x += 2.f)
+        {
+            const float y = yOf (dbAt (a.hzAt (x)));
+            if (x == r.getX() + 2.f) line.startNewSubPath (x, y); else line.lineTo (x, y);
+        }
+        auto area = line;
+        area.lineTo (r.getRight() - 2.f, r.getBottom() - 1.f);
+        area.lineTo (r.getX() + 2.f, r.getBottom() - 1.f);
+        area.closeSubPath();
+        g.setColour (col::accent.withAlpha (0.14f));
+        g.fillPath (area);
+        g.setColour (col::accent);
+        g.strokePath (line, juce::PathStrokeType (1.5f));
+        const auto box = juce::Rectangle<float> (7.f, 7.f).withCentre (handle());
+        g.setColour (dragging ? col::hot : col::text);
+        g.fillEllipse (box);
+        g.setColour (col::accent);
+        g.drawEllipse (box, 1.2f);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        ctx.beginGesture();
+        dragging = true;
+        downRes = fx().p[cs::filterp::res];
+        downY = e.position.y;
+        repaint();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const auto& pi = cs::fxParam (fx(), cs::filterp::cutoff);
+        const float hz = juce::jlimit (pi.lo, pi.hi, axis().hzAt (e.position.x));
+        const float cut = std::log (hz / pi.lo) / std::log (pi.hi / pi.lo);
+        const float res = juce::jlimit (0.f, 1.f, downRes + (downY - e.position.y) / 120.f);
+        const int c = chain, sl = slot;
+        ctx.gestureEdit ([c, sl, cut, res] (cs::Project& p)
+        {
+            auto& s = p.chains[(size_t) c].slots[(size_t) sl];
+            s.p[cs::filterp::cutoff] = cut;
+            s.p[cs::filterp::res] = res;
+        });
+        repaint();
+    }
+    void mouseUp (const juce::MouseEvent&) override { dragging = false; repaint(); }
+    void mouseDoubleClick (const juce::MouseEvent&) override
+    {
+        const auto& info = cs::fxInfo (cs::FxType::Filter, fx().mode);
+        const float cut = info.params[cs::filterp::cutoff].def, res = info.params[cs::filterp::res].def;
+        const int c = chain, sl = slot;
+        ctx.edit ([c, sl, cut, res] (cs::Project& p)
+        {
+            auto& s = p.chains[(size_t) c].slots[(size_t) sl];
+            s.p[cs::filterp::cutoff] = cut;
+            s.p[cs::filterp::res] = res;
+        });
+        repaint();
+    }
+};
+
 // Distortion: the transfer curve of the mode at the current Drive (Bitcrush: the staircase of its Bits),
 // with the straight line dotted behind it; or, on the Tone tab, the tone filter's response.
 struct DistortionGraph : SlotGraph
@@ -460,11 +593,12 @@ struct FxSlotView : juce::Component
     RangeGraph range;
     DistortionGraph shape;
     ImpulseList impulses;
+    FilterGraph filter;
     bool picking = false;
 
     static constexpr int kHeadY = 7, kHeadH = 20;
 
-    FxSlotView (Context& c, int& chainRef, int index) : ctx (c), chain (chainRef), slot (index), curve (c), range (c), shape (c), impulses (c)
+    FxSlotView (Context& c, int& chainRef, int index) : ctx (c), chain (chainRef), slot (index), curve (c), range (c), shape (c), impulses (c), filter (c)
     {
         power.look = Btn::Look::bare;
         power.icon = [this] (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour)
@@ -608,6 +742,7 @@ struct FxSlotView : juce::Component
         addChildComponent (range);
         addChildComponent (shape);
         addChildComponent (impulses);
+        addChildComponent (filter);
     }
 
     const cs::FxSlot& fx() const { return ctx.view.chains[(size_t) chain].slots[(size_t) slot]; }
@@ -793,7 +928,7 @@ struct FxSlotView : juce::Component
         bend.setVisible (has && shaper);
         bend.setBounds (13 + cell * n, 106, cell, 47);
         updateBend();
-        for (SlotGraph* graph : { (SlotGraph*) &range, (SlotGraph*) &shape, (SlotGraph*) &impulses })
+        for (SlotGraph* graph : { (SlotGraph*) &range, (SlotGraph*) &shape, (SlotGraph*) &impulses, (SlotGraph*) &filter })
         {
             graph->chain = chain;
             graph->slot = slot;
@@ -812,6 +947,8 @@ struct FxSlotView : juce::Component
         shape.setVisible (f.type == cs::FxType::Distortion);
         impulses.setVisible (reverb && cs::fxParam (f, cs::reverbp::impulse).name != nullptr);
         if (impulses.isVisible()) impulses.reveal();
+        filter.setVisible (f.type == cs::FxType::Filter);
+        filter.repaint();
         for (auto* graph : { (juce::Component*) &range, (juce::Component*) &shape, (juce::Component*) &impulses }) graph->repaint();
         for (auto* b : { &power, &title, &modePrev, &modeName, &modeNext, &button, &close }) b->repaint();
         repaint();
@@ -864,6 +1001,7 @@ struct FxSlotView : juce::Component
         range.setBounds (graphArea());
         shape.setBounds (graphArea());
         impulses.setBounds (147, 99, 118, ImpulseList::kRows * ImpulseList::kRowH);
+        filter.setBounds (graphArea());
         for (int i = 0; i < (int) picks.size(); ++i)
             picks[(size_t) i].setBounds (10 + 132 * (i % 2), 40 + 31 * (i / 2), 126, 25);
         refresh();
@@ -952,7 +1090,10 @@ struct EffectsView : juce::Component, juce::DragAndDropTarget
     void tick()
     {
         for (auto& s : slots)
+        {
             if (s->curve.isVisible()) s->curve.tick();
+            if (s->filter.isVisible()) s->filter.tick();
+        }
     }
 
     void refresh()
