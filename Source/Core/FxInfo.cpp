@@ -94,13 +94,14 @@ std::vector<FxModeInfo> filterModes()   // the mode is the LFO shape
 {
     const std::array<FxParamInfo, kFxParams> p {{
         { "Cutoff", 0.7f, U::hz, 30.f, 20000.f },
-        { "Resonance", 0.2f, U::percent },
+        { "Res", 0.2f, U::percent },
         { "Morph", 0.0f, U::percent },
-        { "Env Amount", 0.5f, U::bipolar },
-        { "Env Decay", 0.3f, U::ms, 20.f, 800.f },
-        { "LFO Rate", 0.73f, U::division },
-        { "LFO Amount", 0.0f, U::percent },
-        { "Mix", 1.0f, U::percent } }};
+        { "Env", 0.5f, U::bipolar },
+        { "Decay", 0.3f, U::ms, 20.f, 800.f },
+        { "Rate", 0.73f, U::division },
+        { "LFO", 0.0f, U::percent },
+        { nullptr, 1.0f, U::percent },                 // Mix: kept at 100 %, the original has none
+        { "LFO sync", 1.0f, U::toggle } }};
     return { { "Sine LFO", p }, { "Triangle LFO", p }, { "Saw LFO", p }, { "Square LFO", p } };
 }
 
@@ -224,6 +225,11 @@ static juce::String valueText (const FxParamInfo& i, float v)
             const float ms = i.lo * std::pow (i.hi / i.lo, v);
             return juce::String (ms, ms < 10.f ? 1 : 0) + " ms";
         }
+        case FxUnit::rate:
+        {
+            const float hz = i.lo * std::pow (i.hi / i.lo, v);
+            return hz < 9.95f ? juce::String (hz, 1) + " Hz" : juce::String (juce::roundToInt (hz)) + " Hz";
+        }
         case FxUnit::none:     break;
     }
     return juce::String (v, 2);
@@ -246,7 +252,9 @@ float impulseValue (int index) noexcept { return (float) juce::jlimit (0, 5, ind
 const FxParamInfo& fxParam (const FxSlot& s, int index)
 {
     static const FxParamInfo freeTime { "Time", 0.64f, U::msExpo, 10.f, 2000.f };
+    static const FxParamInfo freeRate { "Rate", 0.73f, U::rate, 0.1f, 20.f };
     if (s.type == FxType::Delay && index == delayp::time && s.p[delayp::sync] < 0.5f) return freeTime;
+    if (s.type == FxType::Filter && index == filterp::rate && s.p[filterp::sync] < 0.5f) return freeRate;
     return fxInfo (s.type, s.mode).params[(size_t) juce::jlimit (0, kFxParams - 1, index)];
 }
 

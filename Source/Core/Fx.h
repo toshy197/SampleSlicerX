@@ -13,7 +13,8 @@ constexpr int kMaxShapePoints = 32;
 
 enum class FxUnit { none, percent, bipolar, hz, ms, seconds, db, semis, division, ratio, toggle, bits,
                     msExpo,     // milliseconds, exponential between lo and hi
-                    impulse };  // one of Convolve's impulse responses
+                    impulse,    // one of Convolve's impulse responses
+                    rate };     // Hz, exponential between lo and hi, one decimal under 10 Hz
 
 struct FxParamInfo
 {
@@ -40,10 +41,15 @@ namespace reverbp { enum { decay, preDelay, damping, lowCut, width_, highCut, du
 namespace distp { enum { drive, tone, bias_, output, mix = 7, jitter = 8 }; }
 namespace crushp { enum { bits, rate, tone, output }; }   // the Bitcrush mode; Mix and Jitter as distp
 namespace shaperp { enum { rate, depth, smooth_, phase_, retrig = 6, mix = 7 }; }   // Mix stays at 100 %, hidden
+namespace filterp { enum { cutoff, res, morph, env, decay, rate, lfo, mix, sync }; }  // 1.9: Mix stays at 100 %, hidden
 
 // The transfer curve of a Distortion mode at a Drive knob value, x in -1..1 (before the DC filter).
 // Bitcrush (mode 5): the staircase of the Bits knob value.
 float distortionCurve (int mode, float drive, float x) noexcept;
+
+// The Filter's response in dB at `hz` (floored at -60), for a Morph and Res knob value and a cutoff in Hz:
+// the state-variable filter the DSP runs, low-pass to band-pass to high-pass. Played by the DSP, drawn by the editor.
+float filterResponseDb (float morphKnob, float resKnob, float cutoffHz, float hz) noexcept;
 
 // Convolve's impulse responses (synthesised; the names are ours). The knob stores index / 5.
 const char* impulseName (int index);
@@ -68,6 +74,9 @@ float shapeAt (const std::vector<ShapePoint>&, float x) noexcept;
 struct FxDisplay
 {
     std::atomic<float> phase { -1.f };   // the shaper's place in its shape, 0..1; -1: not playing
+    std::atomic<float> cutoff { -1.f };  // the filter's cutoff now, Hz; -1: not playing
+    std::atomic<float> reduction { 0.f };                // the compressor's largest gain reduction in the block, dB
+    std::array<std::atomic<float>, 3> bands {};          // OTT's low, mid and high gain change, dB
 };
 
 struct FxContext
@@ -91,6 +100,8 @@ public:
     void reset();
     // Leaves the buffer untouched when the slot is empty or off.
     void process (const FxSlot&, float* left, float* right, int numSamples, const FxContext&);
+    // Not processing (the chain sleeps): the display shows nothing playing.
+    void rest() noexcept;
 
     const FxDisplay& display() const noexcept    { return shown; }
 

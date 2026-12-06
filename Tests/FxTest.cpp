@@ -976,6 +976,127 @@ static void testShaper()
            "shaper: the display phase follows the block");
 }
 
+// 1.9: the filter's LFO in Hz or on the tempo; the response the UI draws is the one that plays.
+static void testFilter()
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    FxProcessor fx;
+    fx.prepare (kTestSr, irs);
+
+    auto slot = defaultSlot (FxType::Filter);
+    slot.p[filterp::sync] = 0.f;
+    CHECK (fxValueText (slot, filterp::rate, 0.f) == "0.1 Hz" && fxValueText (slot, filterp::rate, 1.f) == "20 Hz",
+           "filter: LFO sync off reads Rate in Hz");
+    slot.p[filterp::sync] = 1.f;
+    CHECK (fxValueText (slot, filterp::rate, 0.f) == "1/32", "filter: LFO sync on reads Rate as a note value");
+
+    // the display's cutoff after each 64-sample block; the mean time between the square LFO's flips
+    auto flips = [&] (const FxSlot& s, double bpm)
+    {
+        fx.reset();
+        Buffer b (2, 64);
+        std::vector<float> shown;
+        for (int64_t pos = 0; pos < (int64_t) (2.0 * kTestSr); pos += 64)
+        {
+            b.clear();
+            b.setSample (0, 0, 0.1f);
+            FxContext ctx;
+            ctx.bpm = bpm;
+            ctx.position = pos;
+            counting = true;
+            fx.process (s, b.getWritePointer (0), b.getWritePointer (1), 64, ctx);
+            counting = false;
+            shown.push_back (fx.display().cutoff.load());
+        }
+        const auto range = std::minmax_element (shown.begin(), shown.end());
+        const float median = 0.5f * (*range.first + *range.second);   // halfway: a square has two levels
+        std::vector<int> at;
+        for (size_t i = 1; i < shown.size(); ++i)
+            if ((shown[i] > median) != (shown[i - 1] > median)) at.push_back ((int) i * 64);
+        return at.size() < 3 ? 0.0 : (double) (at.back() - at.front()) / (double) (at.size() - 1);
+    };
+    auto square = defaultSlot (FxType::Filter, 3);
+    square.p[filterp::lfo] = 1.f;
+    square.p[filterp::env] = 0.5f;
+    square.p[filterp::cutoff] = 0.5f;
+    square.p[filterp::sync] = 0.f;
+    square.p[filterp::rate] = (float) (std::log (2.0 / 0.1) / std::log (200.0));   // 2 Hz
+    const double free = flips (square, 120.0);
+    std::printf ("filter free 2 Hz: a flip every %.0f samples (want %.0f)\n", free, 0.25 * kTestSr);
+    CHECK (std::abs (free / (0.25 * kTestSr) - 1.0) < 0.03, "filter: free Rate sets the LFO period");
+    square.p[filterp::sync] = 1.f;
+    square.p[filterp::rate] = 8.f / 11.f;   // 1/4
+    const double at120 = flips (square, 120.0), at60 = flips (square, 60.0);
+    CHECK (std::abs (at120 / (0.25 * kTestSr) - 1.0) < 0.03 && std::abs (at60 / (0.5 * kTestSr) - 1.0) < 0.03,
+           "filter: LFO sync follows the tempo");
+
+    // the response: sines at a quarter, one and four times the cutoff
+    const float fc = 30.f * std::pow (20000.f / 30.f, 0.5f);
+    bool close = true;
+    for (float morph : { 0.f, 0.5f, 1.f })
+        for (float ratio : { 0.25f, 1.f, 4.f })
+        {
+            auto s = defaultSlot (FxType::Filter);
+            s.p[filterp::cutoff] = 0.5f;
+            s.p[filterp::res] = 0.8f;
+            s.p[filterp::morph] = morph;
+            s.p[filterp::env] = 0.5f;
+            s.p[filterp::lfo] = 0.f;
+            const int len = (int) kTestSr;
+            Buffer b (2, len);
+            for (int i = 0; i < len; ++i)
+                for (int c = 0; c < 2; ++c) b.setSample (c, i, 0.1f * (float) std::sin (kTwoPi * fc * ratio * i / kTestSr));
+            fx.reset();
+            runSlot (fx, s, b);
+            const float gotDb = juce::Decibels::gainToDecibels (b.getRMSLevel (0, len / 2, len / 2) / (0.1f / std::sqrt (2.f)));
+            const float wantDb = filterResponseDb (morph, 0.8f, fc, fc * ratio);
+            std::printf ("filter morph %.1f at %.2f x cutoff: %.2f dB, drawn %.2f dB\n", morph, ratio, gotDb, wantDb);
+            close = close && std::abs (gotDb - wantDb) < 1.5f;
+        }
+    CHECK (close, "filter: the drawn response is what plays");
+
+    auto still = defaultSlot (FxType::Filter);
+    still.p[filterp::cutoff] = 0.5f;
+    still.p[filterp::env] = 0.5f;
+    still.p[filterp::lfo] = 0.f;
+    Buffer b (2, 512);
+    b.clear();
+    fx.reset();
+    runSlot (fx, still, b);
+    CHECK (std::abs (fx.display().cutoff.load() / fc - 1.f) < 0.01f, "filter: the display shows the cutoff");
+}
+
+// A chain asleep processes nothing, so its displays would stand still: they go to "none".
+static void testRestClearsDisplay()
+{
+    auto rack = std::make_unique<FxRack>();
+    rack->prepare (kTestSr);
+    FxChain chain;
+    chain.slots[0] = defaultSlot (FxType::Filter);
+    chain.slots[1] = defaultSlot (FxType::Shaper);
+    auto b = burst ((int) (0.5 * kTestSr));
+    Buffer quiet (2, 512);
+    bool shownWhilePlaying = false;
+    for (int64_t pos = 0; pos < (int64_t) (6.0 * kTestSr); pos += 512)
+    {
+        FxContext ctx;
+        ctx.position = pos;
+        float* l = quiet.getWritePointer (0);
+        float* r = quiet.getWritePointer (1);
+        quiet.clear();
+        if (pos + 512 <= b.getNumSamples())
+        {
+            quiet.copyFrom (0, 0, b, 0, (int) pos, 512);
+            quiet.copyFrom (1, 0, b, 1, (int) pos, 512);
+        }
+        rack->process (2, chain, l, r, 512, ctx);
+        if (pos < 10000) shownWhilePlaying = shownWhilePlaying || rack->display (2, 0).cutoff.load() > 0.f;
+    }
+    CHECK (shownWhilePlaying && rack->display (2, 0).cutoff.load() == -1.f && rack->display (2, 1).phase.load() == -1.f,
+           "a chain asleep clears its displays");
+}
+
 // Free modes read their knob in Hz; Sync modes as a note value.
 static void testFreeKnobLabels()
 {
@@ -1003,6 +1124,8 @@ int main()
     testReverb();
     testDistortion();
     testShaper();
+    testFilter();
+    testRestClearsDisplay();
     testIdleCost();
     CHECK (allocations == 0, "no C++ allocations while processing");
     return testResult();

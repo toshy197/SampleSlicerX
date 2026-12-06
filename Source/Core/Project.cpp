@@ -426,7 +426,7 @@ juce::ValueTree SharedProject::toValueTree() const
 {
     const Project p = snapshot();   // encode outside the lock so a save never blocks the audio thread
     juce::ValueTree t ("PROJECT");
-    t.setProperty ("version", 3, nullptr);   // 3: 1.8, twelve knobs a slot
+    t.setProperty ("version", 4, nullptr);   // 3: 1.8, twelve knobs a slot; 4: 1.9, Filter and Dynamics as the original
     t.setProperty ("pitch", p.globalPitch, nullptr);
     t.setProperty ("guide", join ({ (int) p.guide.type, p.guide.volumeDb, p.guide.duck }), nullptr);
 
@@ -497,9 +497,14 @@ juce::ValueTree SharedProject::toValueTree() const
     return t;
 }
 
-// Brings a slot saved by an older version to what its knobs mean now. Version 2 is 1.0-1.7, 3 is 1.8.
+// Brings a slot saved by an older version to what its knobs mean now. Version 2 is 1.0-1.7, 3 is 1.8, 4 is 1.9.
 static void migrateSlot (FxSlot& s, int fromVersion, int savedMode)
 {
+    if (fromVersion < 4 && s.type == FxType::Filter)
+    {
+        s.p[filterp::sync] = 1.f;       // the LFO always followed the tempo
+        s.p[filterp::mix] = 1.f;        // Mix is gone (its default was 100 %)
+    }
     if (fromVersion >= 3) return;
     if (s.type == FxType::Delay)
     {

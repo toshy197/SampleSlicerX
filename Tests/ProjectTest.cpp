@@ -640,13 +640,13 @@ static void testTwelveKnobs()
     juce::ValueTree old ("PROJECT");
     juce::ValueTree chain ("CHAIN");
     chain.setProperty ("index", 0, nullptr);
-    chain.setProperty ("s0", "5,0,1,0.64,0.45,0.8,0.15,0.1,0,0,0.3", nullptr);   // Filter: no 1.8 migration
+    chain.setProperty ("s0", "6,0,1,0.64,0.45,0.8,0.15,0.1,0,0,0.3", nullptr);   // Glitch: no migration (Filter has one since 1.9)
     old.appendChild (chain, nullptr);
     SharedProject a;
     CHECK (a.fromValueTree (old), "state 1.7: loads");
     const auto& s = a.project.chains[0].slots[0];
     const float want[] { 0.64f, 0.45f, 0.8f, 0.15f, 0.1f, 0.f, 0.f, 0.3f };
-    bool same = s.type == FxType::Filter && s.on;
+    bool same = s.type == FxType::Glitch && s.on;
     for (int k = 0; k < 8; ++k) same = same && std::abs (s.p[(size_t) k] - want[k]) < 1.0e-6f;
     bool defaults = true;
     for (int k = 8; k < kFxParams; ++k)
@@ -688,14 +688,14 @@ static void testTwelveKnobs()
     CHECK (bent && old2.size() == 3 && old2[1].y == 0.25f && old2[1].curve == 0.f,
            "state: a point's bend round trips; x:y loads with bend 0");
 
-    CHECK ((int) b.toValueTree().getProperty ("version") == 3, "state: the state says version 3");
+    CHECK ((int) b.toValueTree().getProperty ("version") == 4, "state: the state says version 4");
 }
 
 // A 1.7 project (state version 2) brought to what the 1.8 knobs mean.
-static const FxSlot& loadOldSlot (SharedProject& sp, const char* values, const char* points = "")
+static const FxSlot& loadOldSlot (SharedProject& sp, const char* values, const char* points = "", int version = 2)
 {
     juce::ValueTree old ("PROJECT");
-    old.setProperty ("version", 2, nullptr);
+    old.setProperty ("version", version, nullptr);
     juce::ValueTree chain ("CHAIN");
     chain.setProperty ("index", 0, nullptr);
     chain.setProperty ("s0", values, nullptr);
@@ -733,6 +733,15 @@ static void testMigration()
     const auto& shaper = loadOldSlot (f, "8,0,1,0.73,0.8,0.2,0,0,0,0,0.5");
     CHECK (std::abs (shaper.p[shaperp::depth] - 0.4f) < 1.0e-6f && shaper.p[shaperp::mix] == 1.f && shaper.p[shaperp::retrig] == 0.f,
            "migration: a 1.7 shaper with Mix 50 % loads as Depth x Mix and Mix 100 %");
+
+    // 1.9 (state version 4)
+    SharedProject g;
+    const auto& filter = loadOldSlot (g, "5,2,1,0.7,0.2,0.3,0.6,0.3,0.73,0.4,0.5", "", 3);
+    const float kept[] { 0.7f, 0.2f, 0.3f, 0.6f, 0.3f, 0.73f, 0.4f };
+    bool same = filter.type == FxType::Filter && filter.mode == 2;
+    for (int k = 0; k < 7; ++k) same = same && filter.p[(size_t) k] == kept[k];
+    CHECK (same && filter.p[filterp::sync] == 1.f && filter.p[filterp::mix] == 1.f,
+           "migration: a 1.8 filter loads with LFO sync on and Mix 100 %");
 }
 
 // A save re-uses the encoded audio of loops that have not changed since the last one.

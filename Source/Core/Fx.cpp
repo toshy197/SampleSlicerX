@@ -2,6 +2,7 @@
 #include "Hash.h"
 #include <algorithm>
 #include <cmath>
+#include <complex>
 
 namespace cs
 {
@@ -238,6 +239,21 @@ float shapeAt (const std::vector<ShapePoint>& pts, float x) noexcept
     return pts.back().y;
 }
 
+// The analog prototype of the filter() SVF at s = j f / fc: LP 1/D, BP s/D, HP s^2/D, D = s^2 + k s + 1,
+// mixed as filter() mixes them (Morph 0..1 is LP to BP, 1..2 BP to HP).
+float filterResponseDb (float morphKnob, float resKnob, float cutoffHz, float hz) noexcept
+{
+    using C = std::complex<double>;
+    const double w = (double) hz / juce::jmax (1.0, (double) cutoffHz);
+    const double k = 2.0 - 1.92 * juce::jlimit (0.f, 1.f, resKnob);
+    const C s (0.0, w);
+    const C d = s * s + k * s + 1.0;
+    const C lp = 1.0 / d, bp = s / d, hp = s * s / d;
+    const double m = 2.0 * juce::jlimit (0.f, 1.f, morphKnob);
+    const C y = m <= 1.0 ? lp + (bp - lp) * m : bp + (hp - bp) * (m - 1.0);
+    return (float) juce::jmax (-60.0, 20.0 * std::log10 (std::abs (y) + 1.0e-12));
+}
+
 float distortionCurve (int mode, float drive, float x) noexcept
 {
     if (mode == 5) return crushLevel (x, crushSteps (drive));
@@ -352,6 +368,7 @@ struct FxProcessor::State
     // filter
     Svf svf;
     float env = 0.f, a1 = 0, a2 = 0, a3 = 0, k = 1.f;
+    float filterHz = -1.f;     // the cutoff last set, for the display
     bool coefsValid = false;
 
     // glitch
@@ -395,6 +412,7 @@ struct FxProcessor::State
         svf.clear();
         env = 0.f;
         coefsValid = false;
+        filterHz = -1.f;
         segment = -1;
         action = 0;
         segPos = 0;
@@ -772,7 +790,9 @@ struct FxProcessor::State
         const float res = s.p[1], morph = s.p[2] * 2.f;
         const float envAmount = (s.p[3] - 0.5f) * 12.f;                                  // octaves
         const float envDecay = std::exp (-1.f / (float) (lin (s.p[4], 20.f, 800.f) * 0.001 * sr));
-        const double period = juce::jmax (16.0, divisionBeats (s.p[5]) * 60.0 / ctx.bpm * sr);
+        const bool sync = s.p[filterp::sync] >= 0.5f;
+        const double period = juce::jmax (16.0, sync ? divisionBeats (s.p[filterp::rate]) * 60.0 / ctx.bpm * sr
+                                                     : sr / expo (s.p[filterp::rate], 0.1f, 20.f));
         const float lfoAmount = s.p[6] * 5.f;
         const float mix = s.p[kMixParam];
         int nextHit = 0;
@@ -791,6 +811,7 @@ struct FxProcessor::State
                                  : mode == 2 ? 1.f - 2.f * ph
                                              : (ph < 0.5f ? 1.f : -1.f);
                 const float hz = juce::jlimit (20.f, (float) (sr * 0.45), std::pow (2.f, base + envAmount * env + lfoAmount * wave * 0.5f));
+                filterHz = hz;
                 const float g = std::tan (3.14159265f * hz / (float) sr);
                 k = 2.f - 1.92f * res;
                 a1 = 1.f / (1.f + g * (g + k));
@@ -1019,6 +1040,14 @@ void FxProcessor::prepare (double sr, const ImpulseResponses& irs, int seed)
     reset();
 }
 
+void FxProcessor::rest() noexcept
+{
+    shown.phase.store (-1.f, std::memory_order_relaxed);
+    shown.cutoff.store (-1.f, std::memory_order_relaxed);
+    shown.reduction.store (0.f, std::memory_order_relaxed);
+    for (auto& b : shown.bands) b.store (0.f, std::memory_order_relaxed);
+}
+
 void FxProcessor::reset()
 {
     state->clear();
@@ -1031,7 +1060,7 @@ void FxProcessor::process (const FxSlot& slot, float* l, float* r, int n, const 
     if (slot.type == FxType::None || ! slot.on)
     {
         s.type = FxType::None;   // start clean when it comes back
-        shown.phase.store (-1.f, std::memory_order_relaxed);
+        rest();
         return;
     }
     // a mode this build does not have (a newer version's) plays as the last one, without a reset per block
@@ -1060,6 +1089,7 @@ void FxProcessor::process (const FxSlot& slot, float* l, float* r, int n, const 
         case FxType::None:       break;
     }
     shown.phase.store (slot.type == FxType::Shaper ? s.displayPhase : -1.f, std::memory_order_relaxed);
+    shown.cutoff.store (slot.type == FxType::Filter ? s.filterHz : -1.f, std::memory_order_relaxed);
 
     bool finite = true;
     for (int i = 0; i < n && finite; ++i)
@@ -1102,7 +1132,10 @@ bool FxRack::process (int chain, const FxChain& cfg, float* l, float* r, int n, 
     auto& silentFor = quiet[(size_t) chain];
     const bool silentIn = isSilent (l, r, n);
     if (any && silentIn && silentFor >= sleepAfter)
+    {
+        for (auto& s : slots[(size_t) chain]) s.rest();
         return true;
+    }
 
     for (int i = 0; i < kFxSlots; ++i)
         slots[(size_t) chain][(size_t) i].process (cfg.slots[(size_t) i], l, r, n, ctx);
