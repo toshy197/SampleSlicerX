@@ -57,7 +57,7 @@ Regions: top bar 0,0 1280 x 100; stage 0,100 1280 x 420; sequence panel 0,520 12
 | Play / Pause | 591,0 98 x 69 | lighter fill; pause bars 6 x 22 at 629,23 and 644,23 |
 | Samples | 472,49 105 x 26 | icon 13 px at 480,55; text 501 |
 | Slices | 703,49 105 x 26 | icon 13 px at 713,55; text 737 |
-| "128 BPM" | 616,80 | centred under Play |
+| "128 BPM" | 616,80 | centred under Play; since 1.12, with no host tempo (Standalone), a box 120 x 16 at 580,78 (10 pt) for the internal tempo |
 | MIDI only switch | 717,82 24 x 12 | thumb 8 x 8; label "MIDI only" at 748,81 |
 | "Guide" | 1072,21 | label |
 | Guide dropdown | 1112,16 152 x 28 | "None"; chevron 16 px at 1240,22 |

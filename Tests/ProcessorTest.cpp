@@ -425,6 +425,41 @@ static void testHostTakesOver (const File& dir, const File& temp)
     CHECK (! q->isRunning() && ! q->internalPlayOn(), "a loaded state does not start the sequence");
 }
 
+// 1.12 (review 2.4): closing the plugin while long loops are being stretched does not wait for the
+// stretch, and what was cut off installs nothing.
+static void testWorkerStopsQuickly()
+{
+    SharedProject sp;
+    for (int slot = 0; slot < kMaxLoops; ++slot)
+        sp.setLoop (slot, "long " + juce::String (slot), makeHits (32, 30.0, kSr), 120.0, 0);
+
+    double full = 0.0;
+    {
+        StretchWorker w (sp);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        w.update (97.0);
+        full = juce::Time::getMillisecondCounterHiRes() - t0;
+    }
+
+    StretchWorker w (sp);
+    w.setTempo (83.0);
+    w.start();
+    juce::Thread::sleep (500);   // the worker waits about 180 ms for the tempo to settle, then stretches
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    w.stop();
+    const double stopMs = juce::Time::getMillisecondCounterHiRes() - t0;
+    std::printf ("worker: a full stretch of four 30 s loops %.0f ms, stop during one %.1f ms\n", full, stopMs);
+    CHECK (full > 1000.0 && stopMs < 100.0, "closing during a stretch takes under 100 ms");
+
+    const auto pr = sp.snapshot();
+    bool whole = true;
+    for (const auto& l : pr.loops)
+        if (l.loaded())
+            whole = whole && l.processed != nullptr
+                    && std::abs (l.processed->length() - juce::roundToInt (l.source->length() * 120.0 / l.pBpm)) <= 2;
+    CHECK (whole, "a stretch cut off installs nothing half done");
+}
+
 int main()
 {
     const juce::ScopedJuceInitialiser_GUI gui;
@@ -438,6 +473,7 @@ int main()
     testEffectsThroughProcessor (lib, temp);
     testBounce (lib, temp);
     testHostTakesOver (lib, temp);
+    testWorkerStopsQuickly();
 
     temp.deleteRecursively();
     return testResult();

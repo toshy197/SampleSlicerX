@@ -42,6 +42,7 @@ float hermite (const float* d, int n, double pos) noexcept
 // The audio a loop currently plays from: the stretched copy when there is one.
 struct Source
 {
+    const SamplePtr* owner = nullptr;
     const Sample* sample = nullptr;
     const std::vector<int>* starts = nullptr;
     int end = 0;
@@ -51,8 +52,8 @@ struct Source
 Source sourceOf (const Loop& l) noexcept
 {
     if (l.processed != nullptr && l.pStarts.size() == l.starts.size())
-        return { l.processed.get(), &l.pStarts, l.pEnd, l.pId };
-    return { l.source.get(), &l.starts, l.end, l.id };
+        return { &l.processed, l.processed.get(), &l.pStarts, l.pEnd, l.pId };
+    return { &l.source, l.source.get(), &l.starts, l.end, l.id };
 }
 
 float loopGain (const Project& pr, int slot) noexcept
@@ -359,6 +360,7 @@ void Player::start (const Project& pr, const Macros& m, const Event& e)
     v.slice = e.ref.slice;
     v.audioId = src.id;
     v.sample = src.sample;
+    v.hold = *src.owner;
     v.pos = pos;
     v.end = end;
     v.rate = src.sample->sampleRate / sr * std::pow (2.0, (double) e.semis / 12.0);
@@ -504,12 +506,18 @@ void Player::process (const Project& pr, const Macros& m, const Transport& t, co
     numEvents = 0;
     if (n <= 0) return;
 
-    // drop voices whose audio has been replaced since the last block
+    // Voices whose audio has been replaced since the last block fade out over 5 ms, still reading the
+    // old audio, which they hold (review 1.3: they stopped dead and could click). Finished voices let
+    // their audio go.
     for (auto& v : voices)
     {
-        if (! v.active) continue;
+        if (! v.active)
+        {
+            if (v.hold != nullptr) v.hold.reset();
+            continue;
+        }
         const auto src = sourceOf (pr.loops[(size_t) v.loop]);
-        if (src.sample != v.sample || src.id != v.audioId) v.active = false;
+        if (src.sample != v.sample || src.id != v.audioId) release (v, juce::roundToInt (0.005 * sr));
     }
 
     // preview requests from the UI

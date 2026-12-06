@@ -72,6 +72,9 @@ public:
     juce::File bounceToTempFile (int laps);
 
     double currentBpm() const noexcept    { return bpmNow.load(); }
+    // The host gave a tempo in the last block. Without one (Standalone) the Internal BPM parameter
+    // sets it, and the editor's tempo box edits that parameter.
+    bool tempoFromHost() const noexcept   { return hostTempo.load(); }
     bool isRunning() const noexcept       { return running.load(); }
     bool isHostPlaying() const noexcept   { return hostRunning.load(); }   // the DAW's transport runs
     // Play (the internal transport) is on: the Play parameter, unless the DAW has played since Play
@@ -99,6 +102,7 @@ private:
     double sampleRate = 44100.0;
     double internalPpq = 0.0;
     std::atomic<double> bpmNow { 120.0 };
+    std::atomic<bool> hostTempo { false };
     std::atomic<double> ppqNow { 0.0 };               // where the song is: the host's play head, or Play's
     std::atomic<bool> running { false }, hostRunning { false };
     std::atomic<bool> hostTookOver { true };          // the DAW has played since Play was last pressed

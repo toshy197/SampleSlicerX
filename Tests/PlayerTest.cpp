@@ -574,13 +574,34 @@ static void testMidiAndPreview()
         many.push_back ({ i, kRootNote + i % 4, true });
     Player q;
     q.prepare (kTestSr);
-    run (pr, {}, 512, 512, false, many, &q);
+    const auto full = run (pr, {}, 512, 512, false, many, &q);
     CHECK (q.activeVoices() == kVoices, "voices are capped at 28");
 
-    auto swapped = quarters();                        // audio replaced under playing voices
+    // 1.12 (review 1.3): audio replaced under playing voices (a new stretch) fades them out over
+    // 5 ms instead of cutting them, which clicked
+    auto swapped = quarters();
     swapped.loops[0].id = 99;
+    const float last = full.at (511);
     o = run (swapped, {}, 512, 512, false, {}, &q);
-    CHECK (q.activeVoices() == 0 && silent (o.dry), "replaced audio drops its voices");
+    float jump = std::abs (o.at (0) - last);
+    for (int i = 1; i < 512; ++i) jump = juce::jmax (jump, std::abs (o.at (i) - o.at (i - 1)));
+    std::printf ("replaced audio: level %.3f, largest step %.4f\n", last, jump);
+    CHECK (last > 1.f && jump < 0.02f * last, "replaced audio fades its voices out, no step");
+    CHECK (q.activeVoices() == 0 && o.at ((int) (0.005 * kTestSr) + 2) == 0.f, "replaced audio is silent after 5 ms");
+
+    Player h;                                         // the fading voice reads the old audio, kept alive by it
+    h.prepare (kTestSr);
+    std::weak_ptr<const Sample> watch;
+    {
+        const auto old = quarters();
+        watch = old.loops[0].source;
+        run (old, {}, 512, 512, false, { { 0, kRootNote, true } }, &h);
+    }
+    CHECK (! watch.expired(), "a sounding voice holds its audio");
+    auto fresh = quarters();
+    fresh.loops[0].id = 99;
+    o = run (fresh, {}, 1024, 512, false, {}, &h);
+    CHECK (o.at (10) > 0.05f && watch.expired(), "a voice lets its audio go when it has faded");
 }
 
 static void testGuide()

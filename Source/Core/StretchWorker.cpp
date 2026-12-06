@@ -8,6 +8,8 @@ StretchWorker::StretchWorker (SharedProject& s) : juce::Thread ("SampleSlicerX s
 StretchWorker::~StretchWorker() { stop(); }
 
 void StretchWorker::start() { startThread (juce::Thread::Priority::low); }
+// The worker checks for a stop between loops and between pieces of a stretch, so this returns
+// within a piece's time (milliseconds); the long limit is only a last resort.
 void StretchWorker::stop()  { stopThread (20000); }
 
 StretchWorker::Job StretchWorker::wanted (const Project& p, int slot, double bpm)
@@ -44,15 +46,20 @@ bool StretchWorker::upToDate (double bpm) const
 void StretchWorker::update (double bpm)
 {
     const juce::ScopedLock sl (busy);
+    // On the worker thread a stop ends the pass at once, with nothing half done installed. On any
+    // other thread (a drag, the tests) threadShouldExit() stays false.
+    auto stopping = [this] { return threadShouldExit(); };
     for (int i = 0; i < kMaxLoops; ++i)
     {
+        if (stopping()) return;
         const auto p = shared.snapshot();
         const auto& l = p.loops[(size_t) i];
         if (! l.loaded()) continue;
         auto j = wanted (p, i, bpm);
         if (matches (p, i, j)) continue;
 
-        std::shared_ptr<Sample> out = stretchAndShift (*l.source, j.ratio, j.semis);
+        std::shared_ptr<Sample> out = stretchAndShift (*l.source, j.ratio, j.semis, stopping);
+        if (stopping()) return;
         std::vector<int> starts;
         int end = j.end;
         if (out != nullptr)

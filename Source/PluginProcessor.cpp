@@ -125,12 +125,16 @@ void ChopShopProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
 
     cs::Transport t;
     t.bpm = value (ids::bpm);
-    bool hostDriven = false;
+    bool hostDriven = false, hostBpm = false;
     double hostPpq = -1.0;                 // the host's play head, playing or stopped
     if (auto* head = getPlayHead())
         if (auto pos = head->getPosition())
         {
-            if (auto bpm = pos->getBpm()) t.bpm = *bpm;
+            if (auto bpm = pos->getBpm())
+            {
+                t.bpm = *bpm;
+                hostBpm = true;
+            }
             if (auto ppq = pos->getPpqPosition())
             {
                 hostPpq = *ppq;
@@ -141,6 +145,8 @@ void ChopShopProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
                 }
             }
         }
+
+    hostTempo = hostBpm;
 
     // Play pressed (or automated on) lets the internal transport run; the DAW playing stops it until
     // Play is pressed again, so stopping the DAW never sets the sequence running on its own.

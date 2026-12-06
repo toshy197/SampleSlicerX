@@ -137,7 +137,7 @@ cmake --build build --config Release --parallel 4
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Output goes to `build/ChopShop_artefacts/Release/VST3/SampleSlicerX.vst3` and `.../Standalone/SampleSlicerX.exe`.
+Output goes to `build/ChopShop_artefacts/Release/VST3/SampleSlicerX.vst3` and `.../Standalone/SampleSlicerX.exe`. In the Standalone, set the tempo in the box under Play (drag, Shift for tenths, the wheel; double-click for 130); in a DAW the plugin follows the DAW.
 
 **From Chopcorn (1.7 to 1.10):** the plugin was called Chopcorn. Remove the old `Chopcorn.vst3` from your VST3 folder when you install `SampleSlicerX.vst3`. The plugin's IDs did not change, so a host should open old projects with SampleSlicerX (not checked in a host). On the first start SampleSlicerX copies `%APPDATA%\Chopcorn` to `%APPDATA%\SampleSlicerX` (or, with no Chopcorn folder, `%APPDATA%\ChopShop`); the old folder is left as it was. The themes Koke, Ruri, Plum ember and Leaf blur are gone; a saved one opens Fuji morning.
 

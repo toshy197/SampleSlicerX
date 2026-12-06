@@ -79,6 +79,10 @@ private:
         int note = -1, loop = 0, slice = -1;
         uint64_t audioId = 0;
         const Sample* sample = nullptr;   // revalidated against the project every block
+        // Keeps `sample` alive while the voice plays, so audio replaced under it (a new stretch) can
+        // fade out instead of stopping dead (1.12). The project or its retired list always holds the
+        // buffer too, so letting go here never frees it on the audio thread.
+        SamplePtr hold;
         double pos = 0.0, end = 0.0, rate = 1.0;
         int age = 0, length = 0;          // output samples
         int declick = 1, fadeIn = 0, fadeOut = 0, release = -1, releaseTotal = 1;

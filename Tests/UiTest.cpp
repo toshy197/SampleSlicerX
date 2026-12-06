@@ -837,6 +837,45 @@ int main (int argc, char** argv)
         click (root.top.midiOnly);
         CHECK (proc.macros().sequence, "and off again");
 
+        // 1.12: with no tempo from a host (Standalone) the tempo under Play is a box for the internal tempo
+        {
+            auto& box = root.top.tempo;
+            auto internal = [&] { return proc.apvts.getRawParameterValue (ids::bpm)->load(); };
+            const juce::MouseWheelDetails up { 0.f, 1.f, false, false, false };
+            root.top.tick();
+            CHECK (box.isVisible() && box.getBounds() == root.top.bpmArea() && box.valueText() == "130 BPM"
+                   && box.getTooltip().isNotEmpty(), "the tempo box shows the internal tempo");
+            box.mouseWheelMove (mouse (box, { 20.f, 8.f }, { 20.f, 8.f }, {}), up);
+            CHECK (std::abs (internal() - 131.f) < 0.01f && box.valueText() == "131 BPM", "the wheel moves the tempo one BPM");
+            drag (box, { 60.f, 8.f }, { 60.f, -12.f });
+            const float dragged = internal();
+            CHECK (std::abs (dragged - 141.f) < 0.01f, "dragging up 20 px adds 10 BPM, in whole BPM");
+            drag (box, { 60.f, 8.f }, { 60.f, -3.f }, ModifierKeys (ModifierKeys::leftButtonModifier | ModifierKeys::shiftModifier));
+            CHECK (std::abs (internal() - 142.4f) < 0.01f && box.valueText() == "142.4 BPM", "Shift drags in tenths");
+            doubleClick (box, { 60.f, 8.f });
+            CHECK (std::abs (internal() - 130.f) < 0.01f, "a double-click puts 130 back");
+
+            struct TempoHead : juce::AudioPlayHead
+            {
+                juce::Optional<PositionInfo> getPosition() const override
+                {
+                    PositionInfo p;
+                    p.setBpm (150.0);
+                    return p;
+                }
+            } head;
+            juce::AudioBuffer<float> b (2, 256);
+            juce::MidiBuffer none;
+            proc.setPlayHead (&head);
+            proc.processBlock (b, none);
+            root.top.tick();
+            CHECK (! box.isVisible() && root.top.shownBpm == 150, "a host's tempo is shown, not edited");
+            proc.setPlayHead (nullptr);
+            proc.processBlock (b, none);
+            root.top.tick();
+            CHECK (box.isVisible() && box.valueText() == "130 BPM", "and the box comes back without one");
+        }
+
         // three loops, then play a bit so the playhead and highlight show
         proc.loadLoop (libDir.getChildFile ("Bass/Low Stabs.wav"));
         proc.loadLoop (libDir.getChildFile ("Melody/Chords.wav"));

@@ -292,8 +292,10 @@ struct TopBar : juce::Component
         slices { "Slices", {} }, guide;
     Switch midiOnly { "MIDI only", {} };
     Drag pitch, out;
+    Drag tempo;                       // the internal tempo while no host gives one (Standalone)
     std::function<void()> openLibrary, openGuide, openSettings;
     int shownBpm = -1;
+    float shownTempo = -1.f;
     bool shownOn = false, shownStop = false;
     float shownGain = -1.f;
     bool shownMidiOnly = false;
@@ -381,8 +383,32 @@ struct TopBar : juce::Component
         out.sub = [this] { return out.show (out.get()) + " dB"; };
         out.setTooltip ("Output level");
 
+        // 1.12: the tempo under Play edits the internal tempo while no host gives one (Standalone).
+        // Whole BPM; Shift drags in tenths; the wheel moves one BPM; a double-click puts 130 back.
+        auto* bpm = ctx.proc.apvts.getParameter (ids::bpm);
+        tempo.style = Drag::Style::box;
+        tempo.points = 10.f;
+        tempo.pixels = 400.f;      // 0.5 BPM a pixel, 0.125 with Shift
+        tempo.steps = juce::roundToInt (bpm->getNormalisableRange().getRange().getLength());   // one BPM a notch
+        tempo.def = bpm->getDefaultValue();
+        tempo.get = [bpm] { return bpm->getValue(); };
+        tempo.set = [bpm] (float v, const juce::ModifierKeys& mods)
+        {
+            const float raw = bpm->convertFrom0to1 (v);
+            const float b = mods.isShiftDown() ? std::round (raw * 10.f) / 10.f : std::round (raw);
+            bpm->setValueNotifyingHost (bpm->convertTo0to1 (b));
+        };
+        tempo.show = [bpm] (float v)
+        {
+            const float b = std::round (bpm->convertFrom0to1 (v) * 10.f) / 10.f;
+            return (b == std::round (b) ? juce::String ((int) b) : juce::String (b, 1)) + " BPM";
+        };
+        tempo.begin = [bpm] { bpm->beginChangeGesture(); };
+        tempo.end = [bpm] { bpm->endChangeGesture(); };
+        tempo.setTooltip ("Tempo while no DAW sets one: drag, Shift for tenths, or use the wheel. Double-click for 130");
+
         for (auto* comp : std::initializer_list<juce::Component*> { &drag, &passes, &settingsBtn, &library, &play, &randomize,
-                                                                    &samples, &slices, &guide, &pitch, &out, &midiOnly })
+                                                                    &samples, &slices, &guide, &pitch, &out, &midiOnly, &tempo })
             addAndMakeVisible (comp);
         tick();
         refresh();
@@ -402,6 +428,12 @@ struct TopBar : juce::Component
     {
         const int bpm = juce::roundToInt (ctx.proc.currentBpm());
         if (bpm != shownBpm) { shownBpm = bpm; repaint (bpmArea()); }
+        if (const bool own = ! ctx.proc.tempoFromHost(); own != tempo.isVisible())
+        {
+            tempo.setVisible (own);
+            repaint (bpmArea());
+        }
+        if (const float t = ctx.param (ids::bpm); t != shownTempo) { shownTempo = t; tempo.repaint(); }
         const bool on = play.isOn(), stop = ctx.proc.internalPlayOn();
         if (on != shownOn || stop != shownStop)
         {
@@ -426,7 +458,8 @@ struct TopBar : juce::Component
         g.fillRect (560, 0, 160, 100);
         rbox (g, { 591.f, -6.f, 98.f, 75.f }, col::play, col::accent);
 
-        drawLabel (g, juce::String (shownBpm) + " BPM", bpmArea(), col::accent, 10.f, juce::Justification::centred, Weight::medium);
+        if (! tempo.isVisible())   // the host's tempo, to read only
+            drawLabel (g, juce::String (shownBpm) + " BPM", bpmArea(), col::accent, 10.f, juce::Justification::centred, Weight::medium);
         drawLabel (g, "Guide", { 1056, 16, 46, 28 }, col::dim, 11.f, juce::Justification::centredRight);
     }
 
@@ -444,6 +477,7 @@ struct TopBar : juce::Component
         guide.setBounds (1112, 16, 152, 28);
         pitch.setBounds (1154, 52, 60, 66);
         out.setBounds (1215, 52, 60, 66);
+        tempo.setBounds (bpmArea());
     }
 };
 }
