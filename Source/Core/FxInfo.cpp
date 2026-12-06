@@ -110,12 +110,11 @@ std::vector<FxModeInfo> glitchModes()
         { "Drop", 0.1f, U::percent },
         { "Reverse", 0.15f, U::percent },
         { "Octave", 0.1f, U::percent },
-        { "Rate", 0.45f, U::division },
+        { "Rate", 0.45f, U::division },                // Sync off: events a second, see fxParam
         off, off,
-        { "Mix", 1.0f, U::percent } }};
-    auto free = p;                                     // Free reads the knob as events a second
-    free[4] = { "Rate", 0.45f, U::hz, 1.f, 16.f };
-    return { { "Free", free }, { "Sync", p } };
+        { "Mix", 1.0f, U::percent },
+        { "Sync", 1.0f, U::toggle } }};
+    return { { "Glitch", p } };                        // 1.10: Free and Sync became the Sync button
 }
 
 std::vector<FxModeInfo> grainModes()
@@ -254,6 +253,8 @@ const FxParamInfo& fxParam (const FxSlot& s, int index)
     static const FxParamInfo freeRate { "Rate", 0.73f, U::rate, 0.1f, 20.f };
     if (s.type == FxType::Delay && index == delayp::time && s.p[delayp::sync] < 0.5f) return freeTime;
     if (s.type == FxType::Filter && index == filterp::rate && s.p[filterp::sync] < 0.5f) return freeRate;
+    static const FxParamInfo glitchRate { "Rate", 0.45f, U::hz, 1.f, 16.f };
+    if (s.type == FxType::Glitch && index == glitchp::rate && s.p[glitchp::sync] < 0.5f) return glitchRate;
     return fxInfo (s.type, s.mode).params[(size_t) juce::jlimit (0, kFxParams - 1, index)];
 }
 

@@ -45,6 +45,7 @@ namespace shaperp { enum { rate, depth, smooth_, phase_, retrig = 6, mix = 7 }; 
 namespace dynp { enum { style, compress, up, down, makeup, clip, autoGain, mix, limit }; }   // 1.9; Up and Down: OTT only
 namespace ottp { enum { depth, time }; }   // OTT's first two knobs; the rest as dynp
 namespace filterp { enum { cutoff, res, morph, env, decay, rate, lfo, mix, sync }; }  // 1.9: Mix stays at 100 %, hidden
+namespace glitchp { enum { stutter, drop, reverse, octave, rate, mix = 7, sync = 8 }; }   // 1.10: one mode, Sync a button
 
 // The transfer curve of a Distortion mode at a Drive knob value, x in -1..1 (before the DC filter).
 // Bitcrush (mode 5): the staircase of the Bits knob value.
@@ -58,6 +59,15 @@ float filterResponseDb (float morphKnob, float resKnob, float cutoffHz, float hz
 // and a detector level in dBFS: threshold -36 c dB, ratio 1 + 7 c, the style's soft knee. Played by the DSP.
 float compressorReductionDb (float compressKnob, int style, float inputDb) noexcept;
 int dynamicsStyle (float knob) noexcept;
+
+// The salt of a slot's random choices: its place in the rack. The editor draws Glitch's and Grains' schedules
+// with it, so the graph shows what the audio plays.
+int fxSeed (int chain, int slot) noexcept;
+
+// Glitch's schedule: the song timeline cut into events of glitchPeriod samples (a note value with Sync on,
+// 1-16 a second off); event `index` stutters (1), drops (2), reverses (3), shifts an octave (4) or passes (0).
+int glitchPeriod (const FxSlot&, double sampleRate, double bpm) noexcept;
+int glitchAction (const FxSlot&, int64_t index, int64_t seed) noexcept;
 
 // Convolve's impulse responses (synthesised; the names are ours). The knob stores index / 5.
 const char* impulseName (int index);
@@ -85,6 +95,9 @@ struct FxDisplay
     std::atomic<float> cutoff { -1.f };  // the filter's cutoff now, Hz; -1: not playing
     std::atomic<float> reduction { 0.f };                // the compressor's largest gain reduction in the block, dB
     std::array<std::atomic<float>, 3> bands {};          // OTT's low, mid and high gain change, dB
+    std::atomic<double> position { -1.0 };               // song position of the block start, samples; -1: not playing
+    std::atomic<float> bpm { 120.f };                    // the block's tempo
+    std::atomic<float> sampleRate { 44100.f };
 };
 
 struct FxContext

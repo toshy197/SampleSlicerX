@@ -426,7 +426,8 @@ juce::ValueTree SharedProject::toValueTree() const
 {
     const Project p = snapshot();   // encode outside the lock so a save never blocks the audio thread
     juce::ValueTree t ("PROJECT");
-    t.setProperty ("version", 4, nullptr);   // 3: 1.8, twelve knobs a slot; 4: 1.9, Filter and Dynamics as the original
+    t.setProperty ("version", 5, nullptr);   // 3: 1.8, twelve knobs a slot; 4: 1.9, Filter and Dynamics as the original;
+                                             // 5: 1.10, Glitch and Grains as the original
     t.setProperty ("pitch", p.globalPitch, nullptr);
     t.setProperty ("guide", join ({ (int) p.guide.type, p.guide.volumeDb, p.guide.duck }), nullptr);
 
@@ -535,7 +536,7 @@ static void migrateDynamics (FxSlot& s, int savedMode)
     s.p[dynp::limit] = 0.f;
 }
 
-// Brings a slot saved by an older version to what its knobs mean now. Version 2 is 1.0-1.7, 3 is 1.8, 4 is 1.9.
+// Brings a slot saved by an older version to what its knobs mean now. Version 2 is 1.0-1.7, 3 is 1.8, 4 is 1.9, 5 is 1.10.
 static void migrateSlot (FxSlot& s, int fromVersion, int savedMode)
 {
     if (fromVersion < 4 && s.type == FxType::Filter)
@@ -544,6 +545,11 @@ static void migrateSlot (FxSlot& s, int fromVersion, int savedMode)
         s.p[filterp::mix] = 1.f;        // Mix is gone (its default was 100 %)
     }
     if (fromVersion < 4 && s.type == FxType::Dynamics) migrateDynamics (s, savedMode);
+    if (fromVersion < 5 && s.type == FxType::Glitch)
+    {
+        s.p[glitchp::sync] = savedMode == 1 ? 1.f : 0.f;   // the Free and Sync modes became the Sync button
+        s.mode = 0;
+    }
     if (fromVersion >= 3) return;
     if (s.type == FxType::Delay)
     {

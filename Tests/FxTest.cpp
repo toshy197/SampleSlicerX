@@ -557,6 +557,137 @@ static void testGrainsFollowPosition()
     }
 }
 
+// Glitch, 1.10: one mode; the Sync button chooses a note value or events a second.
+static void testGlitchSync()
+{
+    auto g = defaultSlot (FxType::Glitch);
+    CHECK (fxModeCount (FxType::Glitch) == 1 && g.p[glitchp::sync] == 1.f, "glitch: one mode, Sync on by default");
+    CHECK (fxValueText (g, glitchp::rate, 0.f) == "1/32", "glitch: Sync rate as a note value");
+    g.p[glitchp::sync] = 0.f;
+    CHECK (fxValueText (g, glitchp::rate, 0.f) == "1 Hz" && fxValueText (g, glitchp::rate, 1.f) == "16 Hz",
+           "glitch: Sync off, rate in events a second");
+}
+
+// The schedule the editor draws is the one the audio plays: an event without an action passes the input.
+static void testGlitchSchedule()
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    FxProcessor fx;
+    fx.prepare (kTestSr, irs, 5);
+    auto slot = defaultSlot (FxType::Glitch);
+    slot.p[glitchp::stutter] = 0.4f;
+    slot.p[glitchp::drop] = 0.2f;
+    slot.p[glitchp::reverse] = 0.2f;
+    slot.p[glitchp::octave] = 0.1f;
+    slot.p[glitchp::mix] = 1.f;
+    const int period = glitchPeriod (slot, kTestSr, 120.0);
+    const int events = 64, total = period * events;
+    Buffer in (2, total);
+    juce::Random rng (3);
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < total; ++i)
+            in.setSample (c, i, 0.3f * (rng.nextFloat() * 2.f - 1.f));
+    auto out = in;
+    runSlot (fx, slot, out);
+    int right = 0, quiet = 0, busy = 0;
+    for (int e = 1; e < events; ++e)
+    {
+        float worst = 0.f;
+        for (int i = e * period; i < (e + 1) * period; ++i)
+            worst = juce::jmax (worst, std::abs (out.getSample (0, i) - in.getSample (0, i)));
+        const int action = glitchAction (slot, e, 5);
+        (action == 0 ? quiet : busy)++;
+        if ((action == 0) == (worst == 0.f)) ++right;
+    }
+    CHECK (period > 64 && quiet > 4 && busy > 4 && right == events - 1, "glitch: the shared schedule is what plays");
+}
+
+// The display carries the song position, the tempo and the rate the editor draws Glitch and Grains from.
+static void testDisplayPosition()
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    FxProcessor fx;
+    fx.prepare (kTestSr, irs, 2);
+    Buffer b (2, 512);
+    b.clear();
+    FxContext ctx;
+    ctx.bpm = 97.0;
+    ctx.position = 48000;
+    fx.process (defaultSlot (FxType::Glitch), b.getWritePointer (0), b.getWritePointer (1), 512, ctx);
+    const auto& d = fx.display();
+    CHECK (d.position.load() == 48000.0 && d.bpm.load() == 97.f && d.sampleRate.load() == (float) kTestSr,
+           "display: the song position, tempo and sample rate of the block");
+    fx.rest();
+    CHECK (d.position.load() < 0.0, "display: no position while resting");
+    CHECK (fxSeed (1, 2) == kFxSlots + 2, "the seed of a slot is its place in the rack");
+}
+
+// A slot as a 1.9 project (version 4) saved it, loaded by this build.
+static FxSlot slotFrom19 (const char* values)
+{
+    juce::ValueTree old ("PROJECT");
+    old.setProperty ("version", 4, nullptr);
+    juce::ValueTree chain ("CHAIN");
+    chain.setProperty ("index", 0, nullptr);
+    chain.setProperty ("s0", values, nullptr);
+    old.appendChild (chain, nullptr);
+    SharedProject sp;
+    sp.fromValueTree (old);
+    return sp.project.chains[0].slots[0];
+}
+
+// The sound of a slot over 4 s of tone and noise at 120 BPM, seed 5, as two numbers: the energy, and a
+// sum weighted by a pseudo-random pattern of the sample index (it changes when anything moves in time).
+static std::pair<double, double> fingerprint (const FxSlot& slot)
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    FxProcessor fx;
+    fx.prepare (kTestSr, irs, 5);
+    const int total = (int) (4 * kTestSr);
+    Buffer b (2, total);
+    juce::Random rng (11);
+    for (int i = 0; i < total; ++i)
+    {
+        const float v = 0.3f * (float) std::sin (kTwoPi * 330.0 * i / kTestSr) + 0.2f * (rng.nextFloat() * 2.f - 1.f);
+        b.setSample (0, i, v);
+        b.setSample (1, i, -0.7f * v);
+    }
+    runSlot (fx, slot, b);
+    double energy = 0.0, shape = 0.0;
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < total; ++i)
+        {
+            const double x = b.getSample (c, i);
+            energy += x * x;
+            shape += x * (double) ((int64_t) i * 7919 % 1009 - 504);
+        }
+    return { energy, shape };
+}
+
+// 1.10 turns Glitch's and Grains' Free / Sync modes into a Sync button and adds Grains' Duck and Time:
+// a slot from 1.9 plays what it played. The numbers were taken from the 1.9 code (commit 8c482b1).
+static void testSameSoundAs19()
+{
+    struct Case { const char* name; const char* values; double energy, shape; };
+    const Case cases[] {
+        { "glitch Free", "6,0,1,0.4,0.2,0.2,0.1,0.45,0,0,1,0,0,0,0", 12133.4321, -1495.43565 },
+        { "glitch Sync", "6,1,1,0.4,0.2,0.2,0.1,0.45,0,0,1,0,0,0,0", 11814.8613, -200.507652 },
+        { "grains Free", "7,0,1,0.3,0.4,0.35,0.3,0.5,0.4,0.3,0.8,0,0,0,0", 3869.5873, 6402.44144 },
+        { "grains Sync", "7,1,1,0.3,0.4,0.35,0.3,0.5,0.4,0.3,0.8,0,0,0,0", 1523.15129, 4512.83516 },
+    };
+    for (const auto& c : cases)
+    {
+        const auto f = fingerprint (slotFrom19 (c.values));
+        std::printf ("  %s: energy %.9g shape %.9g\n", c.name, f.first, f.second);
+        const bool same = std::abs (f.first - c.energy) <= 1.0e-5 * std::abs (c.energy)
+                       && std::abs (f.second - c.shape) <= 1.0e-6 * std::abs (c.energy) * 504.0;
+        CHECK (same, (juce::String (c.name) + ": a 1.9 slot sounds as it did").toRawUTF8());
+    }
+}
+
 // The same Glitch or Grains on two chains makes its own choices.
 static void testSlotsIndependent()
 {
@@ -1220,9 +1351,6 @@ static void testRestClearsDisplay()
 // Free modes read their knob in Hz; Sync modes as a note value.
 static void testFreeKnobLabels()
 {
-    CHECK (fxValueText (FxType::Glitch, 0, 4, 0.f) == "1 Hz" && fxValueText (FxType::Glitch, 0, 4, 1.f) == "16 Hz"
-               && fxValueText (FxType::Glitch, 1, 4, 0.f) == "1/32",
-           "glitch: Free rate in Hz, Sync rate as a note value");
     CHECK (fxValueText (FxType::Grains, 0, 0, 0.f) == "60 Hz" && fxValueText (FxType::Grains, 0, 0, 1.f) == "2 Hz"
                && fxValueText (FxType::Grains, 1, 0, 0.f) == "1/32",
            "grains: Free spawn in Hz, Sync spawn as a note value");
@@ -1238,6 +1366,10 @@ int main()
     testExtremeHostTempo();
     testRenderFromLap();
     testGrainsFollowPosition();
+    testSameSoundAs19();
+    testGlitchSync();
+    testGlitchSchedule();
+    testDisplayPosition();
     testSlotsIndependent();
     testFreeKnobLabels();
     testDelay();

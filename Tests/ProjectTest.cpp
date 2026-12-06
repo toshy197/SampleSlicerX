@@ -640,16 +640,16 @@ static void testTwelveKnobs()
     juce::ValueTree old ("PROJECT");
     juce::ValueTree chain ("CHAIN");
     chain.setProperty ("index", 0, nullptr);
-    chain.setProperty ("s0", "6,0,1,0.64,0.45,0.8,0.15,0.1,0,0,0.3", nullptr);   // Glitch: no migration (Filter has one since 1.9)
+    chain.setProperty ("s0", "4,0,1,0.64,0.45,0.8,0.15,0.1,0,0,0.3", nullptr);   // Soft Clip (every effect migrates since 1.10)
     old.appendChild (chain, nullptr);
     SharedProject a;
     CHECK (a.fromValueTree (old), "state 1.7: loads");
     const auto& s = a.project.chains[0].slots[0];
     const float want[] { 0.64f, 0.45f, 0.8f, 0.15f, 0.1f, 0.f, 0.f, 0.3f };
-    bool same = s.type == FxType::Glitch && s.on;
+    bool same = s.type == FxType::Distortion && s.on;
     for (int k = 0; k < 8; ++k) same = same && std::abs (s.p[(size_t) k] - want[k]) < 1.0e-6f;
-    bool defaults = true;
-    for (int k = 8; k < kFxParams; ++k)
+    bool defaults = s.p[distp::jitter] == 0.f;         // the one knob the 1.8 migration sets
+    for (int k = 9; k < kFxParams; ++k)
         defaults = defaults && s.p[(size_t) k] == fxInfo (s.type, s.mode).params[(size_t) k].def;
     CHECK (same && defaults, "state: an 8-value slot from 1.7 loads");
 
@@ -688,7 +688,7 @@ static void testTwelveKnobs()
     CHECK (bent && old2.size() == 3 && old2[1].y == 0.25f && old2[1].curve == 0.f,
            "state: a point's bend round trips; x:y loads with bend 0");
 
-    CHECK ((int) b.toValueTree().getProperty ("version") == 4, "state: the state says version 4");
+    CHECK ((int) b.toValueTree().getProperty ("version") == 5, "state: the state says version 5");
 }
 
 // A 1.7 project (state version 2) brought to what the 1.8 knobs mean.
@@ -703,6 +703,27 @@ static const FxSlot& loadOldSlot (SharedProject& sp, const char* values, const c
     old.appendChild (chain, nullptr);
     sp.fromValueTree (old);
     return sp.project.chains[0].slots[0];
+}
+
+// 1.10: Glitch's Free and Sync modes became the Sync button; every knob keeps its value.
+static void testGlitchMigration()
+{
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        SharedProject sp;
+        const auto& g = loadOldSlot (sp, mode == 0 ? "6,0,1,0.4,0.2,0.25,0.1,0.6,0,0,0.9,0,0,0,0"
+                                                   : "6,1,1,0.4,0.2,0.25,0.1,0.6,0,0,0.9,0,0,0,0", "", 4);
+        CHECK (g.type == FxType::Glitch && g.mode == 0 && g.p[glitchp::sync] == (float) mode
+                   && g.p[glitchp::stutter] == 0.4f && g.p[glitchp::drop] == 0.2f && g.p[glitchp::reverse] == 0.25f
+                   && g.p[glitchp::octave] == 0.1f && g.p[glitchp::rate] == 0.6f && g.p[glitchp::mix] == 0.9f,
+               mode == 0 ? "migration: a 1.9 Glitch (Free) loads with Sync off" : "migration: a 1.9 Glitch (Sync) loads with Sync on");
+    }
+    SharedProject a, b;
+    a.edit ([] (Project& p) { p.chains[0].slots[1] = defaultSlot (FxType::Glitch); p.chains[0].slots[1].p[glitchp::sync] = 0.f; });
+    CHECK ((int) a.toValueTree().getProperty ("version") == 5, "state: version 5");
+    b.fromValueTree (a.toValueTree());
+    CHECK (b.project.chains[0].slots[1].p[glitchp::sync] == 0.f && b.project.chains[0].slots[1].mode == 0,
+           "state: a 1.10 Glitch round-trips Sync off");
 }
 
 static void testMigration()
@@ -830,6 +851,7 @@ int main()
     testStateEdges();
     testTwelveKnobs();
     testMigration();
+    testGlitchMigration();
     testStateCache();
     testUndoAudioLimit();
     return testResult();

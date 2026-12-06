@@ -345,6 +345,28 @@ void ImpulseResponses::prepare (double sr)
 }
 
 //==============================================================================
+int fxSeed (int chain, int slot) noexcept { return chain * kFxSlots + slot; }
+
+int glitchPeriod (const FxSlot& s, double sr, double bpm) noexcept
+{
+    const bool sync = s.p[glitchp::sync] >= 0.5f;
+    // free: 1..16 events a second; sync: a note value
+    const double seconds = sync ? divisionBeats (s.p[glitchp::rate]) * 60.0 / juce::jlimit (20.0, 400.0, bpm)
+                                : 1.0 / expo (s.p[glitchp::rate], 1.f, 16.f);
+    return juce::jlimit (64, (int) (kBufferSeconds * sr) / 3, (int) std::lround (seconds * sr));
+}
+
+int glitchAction (const FxSlot& s, int64_t index, int64_t seed) noexcept
+{
+    const float roll = hashUnit (index, seed, 0, 21);
+    float edge = s.p[glitchp::stutter];
+    return roll < edge ? 1
+         : roll < (edge += s.p[glitchp::drop]) ? 2
+         : roll < (edge += s.p[glitchp::reverse]) ? 3
+         : roll < (edge += s.p[glitchp::octave]) ? 4 : 0;
+}
+
+//==============================================================================
 struct FxProcessor::State
 {
     double sr = 44100.0;
@@ -881,10 +903,7 @@ struct FxProcessor::State
     //==========================================================================
     void glitch (const FxSlot& s, float* l, float* r, int n, const FxContext& ctx)
     {
-        const bool sync = mode == 1;
-        // free: 1..16 events a second; sync: a note value
-        const double seconds = sync ? divisionBeats (s.p[4]) * 60.0 / ctx.bpm : 1.0 / expo (s.p[4], 1.f, 16.f);
-        const int period = juce::jlimit (64, ring.size / 3, (int) std::lround (seconds * sr));
+        const int period = glitchPeriod (s, sr, ctx.bpm);
         const float mix = s.p[kMixParam];
         const float fade = smoothCoef (0.001, sr);
 
@@ -900,12 +919,7 @@ struct FxProcessor::State
                 segment = index;
                 segLength = period;
                 segPos = (int) (at % period);
-                const float roll = hashUnit (index, seed, 0, 21);
-                float edge = s.p[0];
-                action = roll < edge ? 1
-                       : roll < (edge += s.p[1]) ? 2
-                       : roll < (edge += s.p[2]) ? 3
-                       : roll < (edge += s.p[3]) ? 4 : 0;
+                action = glitchAction (s, index, seed);
                 const int divisions = 2 << (int) (hashUnit (index, seed, 0, 22) * 3.f);   // 2, 4, 8
                 readRate = action == 4 ? (hashUnit (index, seed, 0, 23) < 0.5f ? 2.0 : 0.5) : 1.0;
                 readPos = action == 1 ? (double) (period / divisions) : 0.0;
@@ -1087,6 +1101,7 @@ void FxProcessor::rest() noexcept
     shown.cutoff.store (-1.f, std::memory_order_relaxed);
     shown.reduction.store (0.f, std::memory_order_relaxed);
     for (auto& b : shown.bands) b.store (0.f, std::memory_order_relaxed);
+    shown.position.store (-1.0, std::memory_order_relaxed);
 }
 
 void FxProcessor::reset()
@@ -1135,6 +1150,9 @@ void FxProcessor::process (const FxSlot& slot, float* l, float* r, int n, const 
     shown.reduction.store (dyn && s.mode == 0 ? s.blockReduction : 0.f, std::memory_order_relaxed);
     for (int b = 0; b < 3; ++b)
         shown.bands[(size_t) b].store (dyn && s.mode == 1 ? s.bandDb[b] : 0.f, std::memory_order_relaxed);
+    shown.position.store ((double) c.position, std::memory_order_relaxed);
+    shown.bpm.store ((float) c.bpm, std::memory_order_relaxed);
+    shown.sampleRate.store ((float) s.sr, std::memory_order_relaxed);
 
     bool finite = true;
     for (int i = 0; i < n && finite; ++i)
@@ -1153,7 +1171,7 @@ void FxRack::prepare (double sr)
     irs.prepare (sr);
     for (int c = 0; c < kChains; ++c)
         for (int i = 0; i < kFxSlots; ++i)
-            slots[(size_t) c][(size_t) i].prepare (sr, irs, c * kFxSlots + i);
+            slots[(size_t) c][(size_t) i].prepare (sr, irs, fxSeed (c, i));
     sleepAfter = (int64_t) (kBufferSeconds * sr);
     quiet.fill (sleepAfter);
 }
