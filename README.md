@@ -67,8 +67,8 @@ The `...` button next to the macros opens the Rnd Pitch settings:
 | Dynamics | *OTT*, *Auto* and *Clip* buttons | Compressor: gain-reduction history; Style (Smooth, Punch, Natural), Compress, Makeup, Amount; Limit. *OTT*: three band meters; Depth, Time, Up, Down, Makeup, Amount; Limit. *Auto* makes up the level the compression takes; *Clip* clips the output at 0 dB; Limit pushes it into a 0 dB ceiling |
 | Distortion | Soft Clip, Hard Clip, Fuzz, Fold, Crunch, Bit Crush | Curve and Tone graph; Drive, Tone, Output, Mix. Bit Crush: Bits (16 to 1), Rate, Tone, Output, Mix, and Jitter |
 | Filter | The LFO's shape: Sine, Triangle, Saw, Square | Response graph: drag its point for Cutoff (across) and Res (up); Cutoff, Res, Morph (low-pass to band-pass to high-pass), Env (an envelope retriggered by each slice), LFO; Decay and Rate sliders; *LFO sync* (Rate as a note value, or 0.1-20 Hz) |
-| Glitch | Stutter, Drop, Reverse, Octave; Free or Sync | |
-| Grains | Spawn and size with random amounts, pitch, random octave, feedback; Free or Sync | |
+| Glitch | Stutter, Drop, Reverse, Octave and Rate; Sync; four lanes show the events as they play | |
+| Grains | Rate and Size with random amounts, Pitch, random octave, Feedback, Duck; Time (how far back grains read); Sync; the grains drawn as they play | |
 | Shaper | Pump, Gate, Ramp Up, Ramp Down, Triangle, Trance, Custom | The shape: click adds a point, drag moves it, double-click removes it; editing a preset makes it Custom. Curve bends the segment after the selected point. Rate, Depth; *Retrig* restarts the shape at each hit |
 
 - With *Animations* on (Settings > Display), a line shows where the shaper is playing, the filter's curve follows the cutoff it plays, and Dynamics shows its gain reduction or OTT's bands live.

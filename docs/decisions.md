@@ -184,3 +184,15 @@ The design is `docs/superpowers/specs/2026-12-06-effects-1.9-design.md`, approve
 - **Projects saved before 1.9**: Smooth, Punch and Natural become the Compressor with that Style; Compress is set so the reduction at -6 dBFS is the old one; the old Gain is Makeup; Clip, Auto and Mix keep theirs; the Attack and Release knobs go. OTT keeps Depth and Time; its Output becomes Makeup; Up and Down start at 100 % (the old OTT did both); its Low / Mid / High gains go (the original has none), so a project with them off centre sounds different.
 - **A sleeping chain clears its displays** (the effects skip a chain after 4 s of silence): the filter's curve goes back to the knob, the gain-reduction history runs flat, and the shaper's playhead goes, where in 1.8 it stood still.
 - **The header button** is at least 46 px and wider for its text ("LFO sync"); a slider's name box also fits its widest value ("254 ms").
+
+## Glitch, Grains and the circles like the original (1.10)
+
+The design is `docs/superpowers/specs/2026-12-06-effects-1.10-design.md`, approved by the owner with every call below (2026-12-06).
+
+- **Glitch and Grains have one mode**: Free and Sync became the Sync button (on by default). Glitch's Rate sits on a slider (the original's card shows no Rate). Projects saved before 1.10 keep their sound: Sync comes from the old mode, every knob keeps its value.
+- **Grains' Time** is how far back a grain may start reading, 10-1000 ms; until 1.10 it was a fixed 150 ms, which older projects get. **Duck** works as Delay's: the louder the dry signal, the quieter the grains. Older projects get Duck 0.
+- **The graphs draw the effect's own schedule**: `glitchPeriod`, `glitchAction`, `grainInterval` and `grainAt` (Fx.h) are what the audio plays, and the editor calls them with the song position the processor publishes once per block. Nothing is recorded on the audio thread, and the lanes show events still to come. Glitch shows 16 events, the grain view about 2 s; a grain takes the first of six rows free when it starts, counted from 24 grains before the window so rows do not jump while it scrolls.
+- **Grains' sliders over their knobs** (Rnd, Rnd, Oct, Duck) leave room for the name only; hovered or dragged, the value takes the whole slider.
+- **The 1.9 minors**: the gain-reduction history starts again after a chain switch, Animations off and on, or the Effects tab hidden and shown; dragging the Filter point moves Cutoff by the mouse's travel (it used to jump to the mouse).
+- **Three and four circles**: three as a triangle (one on top), four as a 2 x 2 grid, about 170 px each. Under them the line is the loop's name alone, shortened with "..." if it does not fit (the BPM and key are in the loop column): with the full line, side by side, the lines ran into each other. The corner marks stay around the group.
+- **Whole milliseconds**: a time from 10 ms up shows as whole ms ("150 ms"); Delay's free Time used to show every decimal.

@@ -93,6 +93,8 @@ Circle:
 | Loop tool bar | 531,455 218 x 32 | swap 543, S 581, M 618, trash 655, divider 684, sliders 710 (all y 463, 16 px) |
 | Caption "Complex · 130 BPM · E Min" | centred, y 500 | |
 
+Several loops (`Orbs::orbBounds`, in the 700 x 420 stage at 290,100): one or two side by side as above; since 1.10 three as a triangle (one centred on top, two below) and four as a 2 x 2 grid, 14 px apart in a row, 38 px between rows, 12 px kept at the top for the corner marks (about 170 px across). Under three or four the line is the loop's name alone, shortened with "...".
+
 Sunflower layout: slice *i* (1-based) sits at radius `11.23 * sqrt(i - 0.5)` px from the centre and angle `(i - 1) * 137.5°`, clockwise from 3 o'clock. With 219 slices the outermost dot is at 0.45 of the circle's width.
 
 Performance (right):
@@ -186,11 +188,12 @@ Shows C1..B4.
 | Slot cards | 278 x 176 at x 128 / 414 / 700 / 986, y 530 | |
 
 Inside a card (offsets from its corner), since 1.8 in the original's layout (`FxSlotView`, `cardLayout` in `EffectsView.h`):
-- Header, y +7 to +27: power sign +7 (20 x 20); the effect's name +27, as wide as its text (click: the effect menu with *Remove effect*); the grip (two columns of three dots) 2 px after the name; ‹ mode › centred in what is left, the name opens the mode menu (Filter: "LFO" and the shape drawn after it); the effect's button (Sync, Retrig, LFO sync) at least 46 x 18, wider for its text, before ×; × at +251. Dynamics (1.9): OTT, Auto, Clip chips (text + 14 px, 4 px apart) from × leftwards, no mode box.
+- Header, y +7 to +27: power sign +7 (20 x 20); the effect's name +27, as wide as its text (click: the effect menu with *Remove effect*); the grip (two columns of three dots) 2 px after the name; ‹ mode › centred in what is left, the name opens the mode menu (Filter: "LFO" and the shape drawn after it); the effect's button (Sync, Retrig, LFO sync) at least 46 x 18, wider for its text, before ×; × at +251. Dynamics (1.9): OTT, Auto, Clip chips (text + 14 px, 4 px apart) from × leftwards, no mode box. Glitch and Grains (1.10) have one mode and no mode box; Grains' Time box ("Time  150 ms", 9.5 pt, as wide as its widest value + 14) sits 4 px left of Sync.
 - Graph box +13,+34 252 x 48: Delay's Tone and Reverb's Pre-EQ (response of the low and high cut, 20 Hz-20 kHz log, 0 dB at y +18, -24 dB at the bottom; handles of 7 px; `150 Hz - 3.0k Hz` top right), Distortion's Curve / Tone (tabs top right), the Shaper's editor (grid 4 x 3, points of 6 px, the selected one filled, the playhead).
 - 1.9: the Filter's response (+24 dB 4 px from the top to -24 dB 4 px from the bottom, 0 dB dotted, a line at the Cutoff knob, a 7 px point on the curve). Dynamics: the gain reduction over 4 s (120 values, 0 dB at the top, -24 dB at the bottom), "Gain reduction" and the value at the bottom, 9 pt; OTT: three panels Low / Mid / High 4 px apart, a bar from each centre line (±24 dB is half the height), the value bottom right.
-- Small sliders on y +84 to +96, right-aligned to +265: the name, then a 40 x 4 bar; the name's box fits the widest value too.
-- Rings (30 px, name 9 pt under it) at y +106, cells of 252 / max(4, n) px from +13; the Shaper's three take 84 px; OTT's six take 42 px in one row. Six or more on a card without a graph (Glitch, Grains) split into two rows, the first in the graph box at y +34.
+- 1.10: Glitch's four lanes (Stutter, Drop, Reverse, Octave; names 8.5 pt in `faint` in the first 48 px, 16 events across the rest, a block per run of events); Grains' grain view (six rows, a 2 px line per grain, brightest in its middle, about 2 s across).
+- Small sliders on y +84 to +96, right-aligned to +265: the name, then a 40 x 4 bar; the name's box fits the widest value too. Grains' four sit each over its knob, as wide as the knob's cell, the bar what the name leaves; hovered or dragged, the value fills the slider.
+- Rings (30 px, name 9 pt under it) at y +106, cells of 252 / max(4, n) px from +13; the Shaper's three take 84 px; OTT's six take 42 px in one row. Six or more on a card without a graph split into two rows, the first in the graph box at y +34 (no card does since 1.10).
 - Convolve's impulse list +147,+99 118 x 70: five rows of 14 px, a scroll mark at the right.
 - Empty slot: "+ Add effect" and "Empty slot", centred.
 - Add-effect picker: 8 type buttons 126 x 25 at x +10 / +142, y 570 / 601 / 632 / 663.
