@@ -803,6 +803,46 @@ int main (int argc, char** argv)
         proc.loadLoop (libDir.getChildFile ("Bass/Low Stabs.wav"));
         proc.loadLoop (libDir.getChildFile ("Melody/Chords.wav"));
         root.ctx.sync();
+
+        // 1.10: three circles as a triangle (one at the top centre, two below), four as a 2 x 2 grid
+        {
+            auto& orbs = root.orbs;
+            auto apart = [&orbs] (const juce::Array<int>& used)
+            {
+                bool ok = true;
+                for (int a : used)
+                {
+                    const auto r = orbs.orbBounds (a);
+                    ok = ok && r.getWidth() >= 160.f && r.getX() >= 0.f && r.getRight() <= (float) orbs.getWidth()
+                         && r.getY() >= 0.f && r.getBottom() + 24.f <= (float) orbs.getHeight()
+                         && orbs.orbAt (r.getCentre()) == a && r.getWidth() == orbs.orbBounds (used[0]).getWidth();
+                    for (int b : used)
+                        if (b != a)
+                            ok = ok && r.getCentre().getDistanceFrom (orbs.orbBounds (b).getCentre()) >= r.getWidth()
+                                    && ! orbs.orbBounds (b).withY (orbs.orbBounds (b).getBottom()).withHeight (24.f).intersects (r);   // nor its line
+                }
+                return ok;
+            };
+            const auto three = orbs.loadedSlots();
+            const auto t0 = orbs.orbBounds (three[0]), t1 = orbs.orbBounds (three[1]), t2 = orbs.orbBounds (three[2]);
+            CHECK (three.size() == 3 && std::abs (t0.getCentreX() - (float) orbs.getWidth() * 0.5f) < 1.f
+                       && t1.getY() == t2.getY() && t1.getY() > t0.getBottom() && t1.getX() < t2.getX()
+                       && std::abs ((t1.getCentreX() + t2.getCentreX()) * 0.5f - t0.getCentreX()) < 1.f,
+                   "three circles: one at the top centre, two below");
+            CHECK (apart (three), "three circles: apart, inside, each with room for its line, at least 160 px");
+            snapshot (*editor, "07c_three_circles");
+            proc.loadLoop (libDir.getChildFile ("Perc/Rolls.wav"));
+            root.ctx.sync();
+            const auto four = orbs.loadedSlots();
+            const auto f0 = orbs.orbBounds (four[0]), f1 = orbs.orbBounds (four[1]), f2 = orbs.orbBounds (four[2]), f3 = orbs.orbBounds (four[3]);
+            CHECK (four.size() == 4 && f0.getY() == f1.getY() && f2.getY() == f3.getY() && f2.getY() > f0.getBottom()
+                       && f0.getX() == f2.getX() && f1.getX() == f3.getX() && f0.getX() < f1.getX(),
+                   "four circles: a 2 x 2 grid in loop order");
+            CHECK (apart (four), "four circles: apart, inside, each with room for its line, at least 160 px");
+            snapshot (*editor, "07d_four_circles");
+            proc.shared.removeLoop (four[3]);
+            root.ctx.sync();
+        }
         click (root.top.randomize);
         click (root.top.slices);
         click (root.top.play);

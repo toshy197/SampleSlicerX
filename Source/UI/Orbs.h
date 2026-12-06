@@ -47,6 +47,18 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
         const int index = used.indexOf (slot), n = juce::jmax (1, used.size());
         if (index < 0) return {};
         const float h = layoutHeight > 0.f ? layoutHeight : (float) getHeight();
+        if (n >= 3)   // 1.10, as the original: three as a triangle (one on top), four as a 2 x 2 grid
+        {
+            constexpr float top = 12.f, line = 30.f, rowGap = line + 8.f, gap = 14.f;   // room for the corner marks and each loop's line
+            const float d = juce::jmin ((h - top - rowGap - line) * 0.5f, ((float) getWidth() - 16.f - gap) * 0.5f);
+            const float y0 = top + (h - top - (2.f * d + rowGap + line)) * 0.5f;
+            const int upper = n == 3 ? 1 : 2;   // circles in the top row
+            const int row = index < upper ? 0 : 1, column = row == 0 ? index : index - upper;
+            const int across = row == 0 ? upper : n - upper;
+            const float total = (float) across * d + (float) (across - 1) * gap;
+            const float x = ((float) getWidth() - total) * 0.5f + (float) column * (d + gap);
+            return { x, y0 + (float) row * (d + rowGap), d, d };
+        }
         const float d = juce::jmin (h - 50.f, ((float) getWidth() - 16.f) / (float) n - 14.f);
         const float total = (float) n * d + (float) (n - 1) * 14.f;
         const float x = ((float) getWidth() - total) * 0.5f + (float) index * (d + 14.f);
@@ -175,12 +187,20 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
             }
     }
 
-    // The loop's line under its circle: "name · 130 BPM · E Min".
-    juce::String loopLine (int slot) const
+    // The loop's line under its circle: "name · 130 BPM · E Min"; under three or four (smaller, side by side,
+    // 1.10) the name alone. Wider than `width` px: the name is shortened with "...".
+    juce::String loopLine (int slot, float width = 1.0e9f, bool details = true) const
     {
         const auto& l = ctx.view.loops[(size_t) slot];
         const auto dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
-        return l.name + dot + juce::String (juce::roundToInt (l.tempo)) + " BPM" + dot + cs::keyName (l.key, l.keyMajor);
+        const auto tail = details ? dot + juce::String (juce::roundToInt (l.tempo)) + " BPM" + dot + cs::keyName (l.key, l.keyMajor)
+                                  : juce::String();
+        const auto font = pt (10.f);
+        auto name = l.name;
+        if (juce::GlyphArrangement::getStringWidth (font, name + tail) <= width) return name + tail;
+        while (name.length() > 1 && juce::GlyphArrangement::getStringWidth (font, name.trimEnd() + "..." + tail) > width)
+            name = name.dropLastCharacters (1);
+        return name.trimEnd() + "..." + tail;
     }
 
     void paint (juce::Graphics& g) override
@@ -235,8 +255,10 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
                            col::faint, 9.5f, juce::Justification::centred);
             }
             else
-                drawLabel (g, loopLine (slot), b.toNearestInt().withY ((int) b.getBottom() + 14).withHeight (16).expanded (used.size() == 1 ? 60 : 6, 0),
-                           col::dim, 10.f, juce::Justification::centred);
+            {
+                const auto box = b.toNearestInt().withY ((int) b.getBottom() + 14).withHeight (16).expanded (used.size() == 1 ? 60 : 6, 0);
+                drawLabel (g, loopLine (slot, (float) box.getWidth(), used.size() <= 2), box, col::dim, 10.f, juce::Justification::centred);
+            }
         }
 
         // the sequence as a path through its slices
