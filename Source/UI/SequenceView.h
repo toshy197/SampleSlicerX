@@ -137,16 +137,26 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
         }
     }
 
+    // 1.11, as the original: a cell shows one fade in and one fade out, the ones a hit plays: its own
+    // plus what Tight adds, over the part Tight keeps. Turning Tight moves them; a handle sets the cell's own share.
+    cs::TightFades shownFades (int i) const
+    {
+        const auto& c = pattern().cells[(size_t) i];
+        return cs::tightFades (c.fadeIn, c.fadeOut, shownTight);
+    }
+
     // handle positions
     juce::Point<float> fadeInHandle (int i) const
     {
         const auto r = cellBounds (i);
-        return { r.getX() + r.getWidth() * pattern().cells[(size_t) i].fadeIn + 3.f, kTop + 3.f };
+        const auto tf = shownFades (i);
+        return { r.getX() + r.getWidth() * tf.keep * tf.fadeIn + 3.f, kTop + 3.f };
     }
     juce::Point<float> fadeOutHandle (int i) const
     {
         const auto r = cellBounds (i);
-        return { r.getRight() - r.getWidth() * pattern().cells[(size_t) i].fadeOut - 3.f, kTop + 3.f };
+        const auto tf = shownFades (i);
+        return { r.getX() + r.getWidth() * tf.keep * (1.f - tf.fadeOut) - 3.f, kTop + 3.f };
     }
     juce::Point<float> gateHandle (int i) const
     {
@@ -159,9 +169,10 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
     {
         const auto r = cellBounds (i);
         const auto& c = pattern().cells[(size_t) i];
-        const float w = r.getWidth() * (in ? c.fadeIn : c.fadeOut);
+        const auto tf = shownFades (i);
+        const float kept = r.getWidth() * tf.keep, w = kept * (in ? tf.fadeIn : tf.fadeOut);
         const float y = std::pow (0.5f, std::pow (2.f, 2.f * (in ? c.curveIn : c.curveOut)));
-        return { in ? r.getX() + w * 0.5f : r.getRight() - w * 0.5f, kTop + (r.getHeight() - kTop) * (1.f - y) };
+        return { in ? r.getX() + w * 0.5f : r.getX() + kept - w * 0.5f, kTop + (r.getHeight() - kTop) * (1.f - y) };
     }
 
     // The <> tab at the top of the selected cell: drag it to slide the cell's audio.
@@ -186,8 +197,9 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
             if (close (fadeInHandle (cell))) return Zone::fadeIn;
             if (close (fadeOutHandle (cell))) return Zone::fadeOut;
             if (close (gateHandle (cell))) return Zone::gate;
-            if (c.fadeIn > 0.04f && close (curveHandle (cell, true))) return Zone::curveIn;
-            if (c.fadeOut > 0.04f && close (curveHandle (cell, false))) return Zone::curveOut;
+            const auto tf = shownFades (cell);
+            if (tf.fadeIn > 0.04f && close (curveHandle (cell, true))) return Zone::curveIn;
+            if (tf.fadeOut > 0.04f && close (curveHandle (cell, false))) return Zone::curveOut;
             if (slideTab (cell).expanded (2.f).contains (p)) return Zone::slide;
         }
         const auto r = cellBounds (cell);
@@ -270,11 +282,11 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
                 for (int k = 0; k < c.repeats; ++k)
                     g.fillRect (r.getX() + (float) k * hit + hit * gate, kTop, hit * (1.f - gate), h - kTop);
 
-                // Tight: the end of each hit it takes off, dimmed, and the fades it gives, from the
-                // numbers the player uses. Nothing is drawn at the centre.
-                if (shownTight != 0.f && heard >= 2.0)
+                // Tight: the end of each hit it takes off, dimmed, from the numbers the player uses.
+                // Its fades are in the cell's own fade curves below (1.11). Nothing is drawn at the centre.
+                const auto tf = shownFades (i);
+                if (tf.keep < 1.f && heard >= 2.0)
                 {
-                    const auto tf = cs::tightFades (c.fadeIn, c.fadeOut, shownTight);
                     const float played = (hit - 1.f) * juce::jmin ((float) (heard / span), gate);
                     const float waveTop = kTop + 15.f, waveH = h - kTop - 19.f;
                     for (int k = 0; k < c.repeats; ++k)
@@ -282,38 +294,22 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
                         const float x0 = r.getX() + (float) k * hit, kept = played * tf.keep;
                         g.setColour ((selected ? col::chosen : col::lane).withAlpha (0.6f));   // toward the cell's own ground
                         g.fillRect (x0 + kept, waveTop, played - kept, waveH);
-                        g.setColour (col::accent.withAlpha (0.9f));
-                        for (bool in : { true, false })
-                        {
-                            const float fade = in ? tf.fadeIn : tf.fadeOut;
-                            if (fade <= 0.f) continue;
-                            const float exponent = std::pow (2.f, 2.f * (in ? c.curveIn : c.curveOut));
-                            juce::Path path;
-                            for (int s = 0; s <= 24; ++s)
-                            {
-                                const float x = (float) s / 24.f;
-                                const float px = in ? x0 + x * fade * kept : x0 + kept - x * fade * kept;
-                                const float py = waveTop + waveH * (1.f - std::pow (x, exponent));
-                                if (s == 0) path.startNewSubPath (px, py);
-                                else path.lineTo (px, py);
-                            }
-                            g.strokePath (path, juce::PathStrokeType (1.f));
-                        }
                     }
                 }
 
-                // fade curves
+                // fade curves: the cell's own plus Tight's, over the part Tight keeps
                 g.setColour (col::text.withAlpha (selected ? 0.95f : 0.55f));
+                const float keptW = r.getWidth() * tf.keep;
                 for (bool in : { true, false })
                 {
-                    const float fade = in ? c.fadeIn : c.fadeOut;
+                    const float fade = in ? tf.fadeIn : tf.fadeOut;
                     if (fade <= 0.f) continue;
                     const float exponent = std::pow (2.f, 2.f * (in ? c.curveIn : c.curveOut));
                     juce::Path path;
                     for (int k = 0; k <= 24; ++k)
                     {
                         const float x = (float) k / 24.f;
-                        const float px = in ? r.getX() + x * fade * r.getWidth() : r.getRight() - x * fade * r.getWidth();
+                        const float px = in ? r.getX() + x * fade * keptW : r.getX() + keptW - x * fade * keptW;
                         const float py = kTop + (h - kTop) * (1.f - std::pow (x, exponent));
                         if (k == 0) path.startNewSubPath (px, py);
                         else path.lineTo (px, py);
@@ -490,15 +486,15 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
         switch (zone)
         {
             case Zone::fadeIn:
-            {
-                const float v = juce::jmin (x, 1.f - c.fadeOut);
-                ctx.gestureEdit ([=] (cs::Project& p) { forCells (p, i, all, [v] (cs::Cell& k) { k.fadeIn = v; }); });
-                break;
-            }
             case Zone::fadeOut:
             {
-                const float v = juce::jmin (1.f - x, 1.f - c.fadeIn);
-                ctx.gestureEdit ([=] (cs::Project& p) { forCells (p, i, all, [v] (cs::Cell& k) { k.fadeOut = v; }); });
+                // the handle sits on the fade a hit plays (Tight's share included), over the part Tight keeps
+                const bool in = zone == Zone::fadeIn;
+                const auto tf = shownFades (i);
+                const float xk = juce::jlimit (0.f, 1.f, (e.position.x - r.getX()) / juce::jmax (1.f, r.getWidth() * tf.keep));
+                const float v = in ? juce::jmin (xk, 1.f - tf.fadeOut) : juce::jmin (1.f - xk, 1.f - tf.fadeIn);
+                const float own = cs::cellFadeFor (v, shownTight, in);
+                ctx.gestureEdit ([=] (cs::Project& p) { forCells (p, i, all, [=] (cs::Cell& k) { (in ? k.fadeIn : k.fadeOut) = own; }); });
                 break;
             }
             case Zone::curveIn:

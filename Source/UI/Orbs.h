@@ -103,6 +103,51 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
         return juce::Rectangle<int> (218, 32).withCentre ({ juce::roundToInt (b.getCentreX()), juce::roundToInt (b.getBottom()) - 14 });
     }
 
+    // 1.11, as the original: the delete button asks first, in the strip's place: Delete "name"? [Cancel] [Delete].
+    int confirming = -1;                 // the loop the question is about, or -1
+    Btn cancelDelete { "Cancel", {} }, confirmDelete { "Delete", {} };
+    static constexpr int kAnswerW = 60;
+
+    juce::String confirmText (int slot) const
+    {
+        auto name = ctx.view.loops[(size_t) slot].name;
+        if (name.length() > 24) name = name.substring (0, 22).trimEnd() + "...";
+        return "Delete \"" + name + "\"?";
+    }
+    juce::Rectangle<int> confirmArea (int slot) const
+    {
+        const int w = juce::GlyphArrangement::getStringWidthInt (pt (10.f, Weight::semibold), confirmText (slot)) + 24 + 2 * kAnswerW + 8;
+        return juce::Rectangle<int> (w, 34).withCentre (toolArea (slot).getCentre());
+    }
+    // what stands across the circle's bottom edge now: the tools, or the question
+    juce::Rectangle<int> stripArea (int slot) const { return confirming == slot ? confirmArea (slot) : toolArea (slot); }
+
+    // 1.11, as the original: no line under the circles; pointing at one shows its name, tempo and key in a box
+    // under the strip. A name too long for the window is shortened with "...".
+    juce::String nameDetails (int slot) const
+    {
+        const auto& l = ctx.view.loops[(size_t) slot];
+        return juce::String (juce::roundToInt (l.tempo)) + " BPM" + juce::String::fromUTF8 (" \xc2\xb7 ") + cs::keyName (l.key, l.keyMajor);
+    }
+    juce::String shownName (int slot) const
+    {
+        const float room = (float) getWidth() - 40.f - (float) juce::GlyphArrangement::getStringWidthInt (pt (9.5f), nameDetails (slot));
+        const auto font = pt (10.f, Weight::semibold);
+        auto name = ctx.view.loops[(size_t) slot].name;
+        if (juce::GlyphArrangement::getStringWidth (font, name) <= room) return name;
+        while (name.length() > 1 && juce::GlyphArrangement::getStringWidth (font, name.trimEnd() + "...") > room)
+            name = name.dropLastCharacters (1);
+        return name.trimEnd() + "...";
+    }
+    juce::Rectangle<int> nameBox (int slot) const
+    {
+        const int w = juce::GlyphArrangement::getStringWidthInt (pt (10.f, Weight::semibold), shownName (slot))
+                      + juce::GlyphArrangement::getStringWidthInt (pt (9.5f), nameDetails (slot)) + 32;
+        const auto strip = stripArea (slot);
+        const int x = juce::jlimit (0, juce::jmax (0, getWidth() - w), strip.getCentreX() - w / 2);
+        return { x, strip.getBottom() + 3, w, 24 };
+    }
+
     // "name · Slice 3 · 0.20 s"
     juce::String sliceInfo (cs::SliceRef ref) const
     {
@@ -118,6 +163,7 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
     {
         if (ref == hoverRef && slot == hoverSlot) return;
         const bool loopChanged = slot != hoverSlot;
+        if (loopChanged) confirming = -1;   // leaving the circle drops the question
         hoverRef = ref;
         hoverSlot = slot;
         showTools();
@@ -129,8 +175,9 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
     {
         const auto ref = sliceAt (p);
         int slot = ref.valid() ? ref.loop : orbAt (p);
-        // the buttons and the label below them stick out of the circle
-        if (slot < 0 && hoverSlot >= 0 && toolArea (hoverSlot).expanded (8, 0).withTrimmedBottom (-22).contains (p.toInt()))
+        // the buttons and the name box below them stick out of the circle
+        if (slot < 0 && hoverSlot >= 0
+            && (stripArea (hoverSlot).expanded (8, 0).withTrimmedBottom (-4).contains (p.toInt()) || nameBox (hoverSlot).contains (p.toInt())))
             slot = hoverSlot;
         setHover (ref, slot);
     }
@@ -161,6 +208,7 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
         const int n = ctx.view.loadedCount();
         choose.setVisible (n == 0);
         if (hoverSlot >= 0 && ! ctx.view.loops[(size_t) hoverSlot].loaded()) hoverSlot = -1;
+        if (confirming != hoverSlot) confirming = -1;
         if (hoverRef.valid() && ! cs::patterns::refExists (ctx.view, hoverRef)) hoverRef = {};
         showTools();
         repaint();
@@ -185,22 +233,6 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
                 g.fillRect (right ? r.getRight() - arm : r.getX(), y, arm, t);
                 g.fillRect (x, bottom ? r.getBottom() - arm : r.getY(), t, arm);
             }
-    }
-
-    // The loop's line under its circle: "name · 130 BPM · E Min"; under three or four (smaller, side by side,
-    // 1.10) the name alone. Wider than `width` px: the name is shortened with "...".
-    juce::String loopLine (int slot, float width = 1.0e9f, bool details = true) const
-    {
-        const auto& l = ctx.view.loops[(size_t) slot];
-        const auto dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
-        const auto tail = details ? dot + juce::String (juce::roundToInt (l.tempo)) + " BPM" + dot + cs::keyName (l.key, l.keyMajor)
-                                  : juce::String();
-        const auto font = pt (10.f);
-        auto name = l.name;
-        if (juce::GlyphArrangement::getStringWidth (font, name + tail) <= width) return name + tail;
-        while (name.length() > 1 && juce::GlyphArrangement::getStringWidth (font, name.trimEnd() + "..." + tail) > width)
-            name = name.dropLastCharacters (1);
-        return name.trimEnd() + "..." + tail;
     }
 
     void paint (juce::Graphics& g) override
@@ -254,11 +286,6 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
                 drawLabel (g, "Select a slice below to edit its start point", b.toNearestInt().withY ((int) b.getBottom() + 52).withHeight (14).expanded (60, 0),
                            col::faint, 9.5f, juce::Justification::centred);
             }
-            else
-            {
-                const auto box = b.toNearestInt().withY ((int) b.getBottom() + 14).withHeight (16).expanded (used.size() == 1 ? 60 : 6, 0);
-                drawLabel (g, loopLine (slot, (float) box.getWidth(), used.size() <= 2), box, col::dim, 10.f, juce::Justification::centred);
-            }
         }
 
         // the sequence as a path through its slices
@@ -298,12 +325,28 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
             g.fillEllipse (juce::Rectangle<float> (10.f, 10.f).withCentre (p));
         }
 
-        if (hoverSlot >= 0 && ctx.selectedLoop < 0)
+        if (hoverSlot >= 0 && ctx.selectedLoop < 0 && ctx.view.loops[(size_t) hoverSlot].loaded())
         {
-            const auto t = toolArea (hoverSlot).toFloat();
-            rbox (g, t, col::panel);
-            g.setColour (col::line);
-            g.fillRect (t.getX() + 153.f, t.getY() + 8.f, 1.f, t.getHeight() - 16.f);
+            if (confirming == hoverSlot)
+            {
+                const auto t = confirmArea (hoverSlot);
+                rbox (g, t.toFloat(), col::panel);
+                drawLabel (g, confirmText (hoverSlot), t.withTrimmedLeft (12).withTrimmedRight (2 * kAnswerW + 8), col::text, 10.f,
+                           juce::Justification::centredLeft, Weight::semibold);
+            }
+            else
+            {
+                const auto t = toolArea (hoverSlot).toFloat();
+                rbox (g, t, col::panel);
+                g.setColour (col::line);
+                g.fillRect (t.getX() + 153.f, t.getY() + 8.f, 1.f, t.getHeight() - 16.f);
+            }
+            const auto box = nameBox (hoverSlot);
+            rbox (g, box.toFloat(), col::panel);
+            const auto name = shownName (hoverSlot);
+            const int nameW = juce::GlyphArrangement::getStringWidthInt (pt (10.f, Weight::semibold), name);
+            drawLabel (g, name, box.withTrimmedLeft (12).withWidth (nameW + 2), col::text, 10.f, juce::Justification::centredLeft, Weight::semibold);
+            drawLabel (g, nameDetails (hoverSlot), box.withTrimmedLeft (12 + nameW + 8), col::dim, 9.5f, juce::Justification::centredLeft);
         }
         if (hoverRef.valid())
             paintSlice (g, hoverRef);
@@ -341,7 +384,8 @@ struct Orbs : juce::Component, juce::DragAndDropTarget
     void mouseUp (const juce::MouseEvent& e) override
     {
         if (e.getDistanceFromDragStart() >= 5 || sliceAt (e.position).valid()) return;
-        if (hoverSlot >= 0 && toolArea (hoverSlot).contains (e.getPosition())) return;   // between two buttons
+        if (hoverSlot >= 0 && (stripArea (hoverSlot).contains (e.getPosition()) || nameBox (hoverSlot).contains (e.getPosition())))
+            return;   // between two buttons, or on the name
         const int slot = orbAt (e.position);
         if (selectLoop) selectLoop (slot);
     }
@@ -379,13 +423,22 @@ private:
     void showTools()
     {
         const bool shown = hoverSlot >= 0 && ctx.view.loops[(size_t) hoverSlot].loaded() && ctx.selectedLoop < 0;
+        const bool asking = shown && confirming == hoverSlot;
         const auto area = shown ? toolArea (hoverSlot) : juce::Rectangle<int>();
         for (int i = 0; i < kTools; ++i)
         {
             auto& t = tools[(size_t) i];
-            t.setVisible (shown);
+            t.setVisible (shown && ! asking);
             if (shown)
                 t.setBounds (area.getX() + (i == toolSettings ? 169 : 2 + i * 38), area.getY() + 3, 36, area.getHeight() - 6);
+        }
+        cancelDelete.setVisible (asking);
+        confirmDelete.setVisible (asking);
+        if (asking)
+        {
+            const auto q = confirmArea (hoverSlot).reduced (4);
+            confirmDelete.setBounds (q.getRight() - kAnswerW, q.getY(), kAnswerW, q.getHeight());
+            cancelDelete.setBounds (q.getRight() - 2 * kAnswerW - 4, q.getY(), kAnswerW, q.getHeight());
         }
     }
 
@@ -412,12 +465,27 @@ private:
         tools[toolReplace].onClick = [this] { if (hoverSlot >= 0 && replaceLoop) replaceLoop (hoverSlot); };
         tools[toolDelete].onClick = [this]
         {
-            const int slot = hoverSlot;
+            if (hoverSlot < 0) return;
+            confirming = hoverSlot;
+            showTools();
+            repaint();
+        };
+        cancelDelete.onClick = [this] { confirming = -1; showTools(); repaint(); };
+        confirmDelete.onClick = [this]
+        {
+            const int slot = confirming;
+            confirming = -1;
             if (slot < 0) return;
             setHover ({}, -1);
             ctx.proc.shared.removeLoop (slot);
             ctx.sync();
         };
+        cancelDelete.look = Btn::Look::chip;
+        for (auto* b : { &cancelDelete, &confirmDelete })
+        {
+            b->text (11.f);
+            addChildComponent (*b);
+        }
         tools[toolSettings].onClick = [this] { if (hoverSlot >= 0 && selectLoop) selectLoop (hoverSlot); };
 
         tools[toolReplace].glyph = &icons::swap;

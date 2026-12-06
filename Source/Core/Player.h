@@ -12,6 +12,9 @@ constexpr int kVoices = 28;
 // the share of the hit that plays (left of centre ends it early), and its fades as shares of that.
 struct TightFades { float keep = 1.f, fadeIn = 0.f, fadeOut = 0.f; };
 TightFades tightFades (float cellFadeIn, float cellFadeOut, float tight) noexcept;
+// 1.11: the cells' fade handles show the fade a hit plays, Tight's share included. Dropping a handle at
+// `shown` stores the cell's own share: what is left after Tight's (never below 0).
+float cellFadeFor (float shown, float tight, bool in) noexcept;
 
 // Sample offsets of the slice hits in the last block, per effect chain (bus 1, bus 2, master).
 // Effects use them to retrigger envelopes.

@@ -566,6 +566,27 @@ int main (int argc, char** argv)
         click (grid, mid (0));
         doubleClick (grid, grid.fadeInHandle (0));
         CHECK (cells[0].fadeIn == 0.f, "double-click resets a handle");
+        {
+            // 1.11, as the original: Tight moves the cells' own fade handles; a handle then sets the cell's own share
+            doubleClick (grid, grid.fadeOutHandle (0));
+            const auto r = grid.cellBounds (0);
+            const float atRest = grid.fadeOutHandle (0).x;
+            root.ctx.setParam (ids::tight, 0.3f);   // -0.4: keeps 0.76 of the hit, fades out its last 0.2
+            root.tick();
+            const auto moved = grid.fadeOutHandle (0);
+            std::printf ("fade-out handle: %.1f at Tight 0, %.1f at Tight -0.4\n", atRest, moved.x);
+            CHECK (cells[0].fadeOut == 0.f && std::abs (moved.x - (r.getX() + r.getWidth() * 0.76f * 0.8f - 3.f)) < 0.5f && moved.x < atRest - 10.f,
+                   "turning Tight moves a cell's fade-out handle");
+            drag (grid, moved, { r.getX() + r.getWidth() * 0.76f * 0.5f + 3.f, moved.y });   // half the kept part
+            CHECK (std::abs (cells[0].fadeOut - 0.3f) < 0.03f && std::abs (grid.fadeOutHandle (0).x - (r.getX() + r.getWidth() * 0.76f * 0.5f)) < 4.f,
+                   "a dragged handle stores the cell's own share and lands where it was dropped");
+            int under = -1;
+            CHECK (grid.hit (grid.fadeOutHandle (0), under) == ui::CellGrid::Zone::fadeOut, "the moved handle is the one the mouse finds");
+            doubleClick (grid, grid.fadeOutHandle (0));
+            root.ctx.setParam (ids::tight, 0.5f);
+            root.tick();
+            CHECK (cells[0].fadeOut == 0.f && grid.fadeOutHandle (0).x == atRest, "at Tight 0 the handle is back at the cell's end");
+        }
 
         click (grid, mid (2));
         handle = grid.gateHandle (2);
@@ -807,6 +828,20 @@ int main (int argc, char** argv)
         // 1.10: three circles as a triangle (one at the top centre, two below), four as a 2 x 2 grid
         {
             auto& orbs = root.orbs;
+            // 1.11, as the original: no line under any circle while nothing is pointed at
+            auto inkUnder = [&orbs]
+            {
+                const auto shot = orbs.createComponentSnapshot (orbs.getLocalBounds());
+                int n = 0;
+                for (int slot : orbs.loadedSlots())
+                {
+                    const auto b = orbs.orbBounds (slot).toNearestInt();   // away from the corner marks
+                    for (int y = b.getBottom() + 4; y < b.getBottom() + 26; ++y)
+                        for (int x = b.getX() + b.getWidth() / 5; x < b.getX() + b.getWidth() * 4 / 5; ++x)
+                            n += shot.getPixelAt (x, y).getAlpha() > 40 ? 1 : 0;
+                }
+                return n;
+            };
             auto apart = [&orbs] (const juce::Array<int>& used)
             {
                 bool ok = true;
@@ -830,6 +865,7 @@ int main (int argc, char** argv)
                        && std::abs ((t1.getCentreX() + t2.getCentreX()) * 0.5f - t0.getCentreX()) < 1.f,
                    "three circles: one at the top centre, two below");
             CHECK (apart (three), "three circles: apart, inside, each with room for its line, at least 160 px");
+            CHECK (orbs.hoverSlot < 0 && inkUnder() == 0, "three circles: nothing written under them");
             snapshot (*editor, "07c_three_circles");
             proc.loadLoop (libDir.getChildFile ("Perc/Rolls.wav"));
             root.ctx.sync();
@@ -839,6 +875,7 @@ int main (int argc, char** argv)
                        && f0.getX() == f2.getX() && f1.getX() == f3.getX() && f0.getX() < f1.getX(),
                    "four circles: a 2 x 2 grid in loop order");
             CHECK (apart (four), "four circles: apart, inside, each with room for its line, at least 160 px");
+            CHECK (inkUnder() == 0, "four circles: nothing written under them");
             snapshot (*editor, "07d_four_circles");
             proc.shared.removeLoop (four[3]);
             root.ctx.sync();
@@ -908,8 +945,49 @@ int main (int argc, char** argv)
         click (orbs.tools[ui::Orbs::toolSolo]);
         move (orbs.toolArea (0).getCentre().toFloat().translated (0.f, 16.f));
         CHECK (orbs.hoverSlot == 0 && ! orbs.hoverRef.valid(), "tools stay while the pointer is below the circle");
-        click (orbs.tools[ui::Orbs::toolDelete]);
-        CHECK (view.loadedCount() == 2 && orbs.hoverSlot == -1, "hover tools: delete");
+        {
+            // 1.11, as the original: the name, tempo and key in a box under the tools, only while pointing at the circle
+            const auto box = orbs.nameBox (0);
+            CHECK (box.getY() > orbs.toolArea (0).getBottom() && std::abs (box.getCentreX() - orbs.toolArea (0).getCentreX()) <= 1
+                       && box.getRight() <= orbs.getWidth() && box.getX() >= 0,
+                   "the name box sits under the tools");
+            CHECK (orbs.shownName (0) == view.loops[0].name && orbs.nameDetails (0).contains ("BPM"), "it holds the name, tempo and key");
+            move (box.getCentre().toFloat());
+            CHECK (orbs.hoverSlot == 0, "pointing at the name box keeps the tools");
+            auto ink = [&orbs] (juce::Rectangle<int> r)
+            {
+                const auto shot = orbs.createComponentSnapshot (orbs.getLocalBounds());
+                int n = 0;
+                for (int y = r.getY(); y < r.getBottom(); ++y)
+                    for (int x = r.getX(); x < r.getRight(); ++x)
+                        n += shot.getPixelAt (x, y).getAlpha() > 40 ? 1 : 0;
+                return n;
+            };
+            const int shown = ink (box.reduced (2));
+            move ({ 2.f, 2.f });
+            const int after = ink (box.reduced (2));
+            std::printf ("name box: %d pixels while pointing, %d after\n", shown, after);
+            CHECK (orbs.hoverSlot == -1 && shown > 100 && after < shown / 4, "pointing away hides the tools and the name");
+        }
+        {
+            // 1.11: delete asks first, in the tools' place
+            move (orbs.orbBounds (0).getCentre().translated (0.f, orbs.orbBounds (0).getHeight() * 0.3f));
+            click (orbs.tools[ui::Orbs::toolDelete]);
+            CHECK (view.loadedCount() == 3 && orbs.confirming == 0 && orbs.confirmDelete.isVisible() && orbs.cancelDelete.isVisible()
+                       && ! orbs.tools[ui::Orbs::toolMute].isVisible() && orbs.confirmText (0).contains (view.loops[0].name),
+                   "delete asks: Delete \"name\"? Cancel / Delete");
+            CHECK (orbs.confirmArea (0).getCentreY() == orbs.toolArea (0).getCentreY(), "the question stands where the tools were");
+            snapshot (*editor, "08b_delete_question");
+            click (orbs.cancelDelete);
+            CHECK (view.loadedCount() == 3 && orbs.confirming == -1 && orbs.tools[ui::Orbs::toolMute].isVisible(), "Cancel keeps the loop");
+            click (orbs.tools[ui::Orbs::toolDelete]);
+            move ({ 2.f, 2.f });
+            move (orbs.orbBounds (0).getCentre().translated (0.f, orbs.orbBounds (0).getHeight() * 0.3f));
+            CHECK (orbs.confirming == -1 && view.loadedCount() == 3, "leaving the circle drops the question");
+            click (orbs.tools[ui::Orbs::toolDelete]);
+            click (orbs.confirmDelete);
+            CHECK (view.loadedCount() == 2 && orbs.hoverSlot == -1 && orbs.confirming == -1, "Delete removes the loop");
+        }
         click (root.undo);
         move (orbs.orbBounds (1).getCentre());
         click (orbs.tools[ui::Orbs::toolReplace]);

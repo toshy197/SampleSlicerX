@@ -13,6 +13,13 @@ TightFades tightFades (float cellFadeIn, float cellFadeOut, float tight) noexcep
     return { 1.f - 0.6f * early, juce::jmin (1.f, cellFadeIn + 0.5f * late), juce::jmin (1.f, cellFadeOut + 0.5f * early) };
 }
 
+float cellFadeFor (float shown, float tight, bool in) noexcept
+{
+    tight = juce::jlimit (-1.f, 1.f, tight);
+    const float tightShare = 0.5f * juce::jmax (0.f, in ? tight : -tight);
+    return juce::jlimit (0.f, 1.f, shown - tightShare);
+}
+
 namespace
 {
 constexpr int kNoPreview = 0, kStopPreview = -1;

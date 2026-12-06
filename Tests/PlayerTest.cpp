@@ -249,6 +249,20 @@ static void testCellFeatures()
     CHECK (cutRight && tf.keep == 1.f && std::abs (firstFull - juce::roundToInt ((float) kSlice * tf.fadeIn)) <= 1,
            "tightFades is what a hit plays");
 
+    // 1.11: the cells' fade handles show the fade a hit plays, Tight's share included; dragging one stores
+    // the cell's own share, so the handle lands where it was dropped
+    bool lands = true;
+    for (float tight : { -0.4f, 0.f, 0.6f })
+        for (float shown : { 0.35f, 0.7f })
+            for (bool in : { true, false })
+            {
+                const float own = cellFadeFor (shown, tight, in);
+                const auto back = tightFades (in ? own : 0.f, in ? 0.f : own, tight);
+                lands = lands && own >= 0.f && std::abs ((in ? back.fadeIn : back.fadeOut) - shown) < 1.0e-6f;
+            }
+    CHECK (lands && cellFadeFor (0.1f, -0.4f, false) == 0.f && cellFadeFor (0.5f, -0.4f, true) == 0.5f,
+           "a fade handle stores the cell's own share; below Tight's share it stores none");
+
     m = {};
     pr = makeProject();
     addCell (pr, 1, 4, 0);
