@@ -3,11 +3,12 @@
 A loop slicer and pattern sampler (VST3 + Standalone), JUCE 8.0.4, C++17, Windows only.
 Since 1.11 the product is called **SampleSlicerX** (`SampleSlicerX.vst3`, `SampleSlicerX.exe`, `%APPDATA%\SampleSlicerX`);
 it was Chopcorn from 1.7 to 1.10. The code, the CMake targets, the build folders and the local folder keep the name ChopShop.
-The GitHub repository is still `toshy197/Chopcorn`.
+The GitHub repository is `toshy197/SampleSlicerX` (renamed from Chopcorn in December 2026).
 README.md is for users. The notes for working on the code are in `docs/`:
 
 | File | What it holds |
 |---|---|
+| `docs/areas/` | Start here for a bug or a change: one file per part (sequencer, loops, keyboard and MIDI, effects, UI shell, host and state) with its code map, rules, tests, open items and past bugs |
 | `docs/architecture.md` | Source files, threads, signal flow, state format, rules for the audio thread |
 | `docs/ui-layout.md` | Every screen's layout from the design file: boxes, sizes, colours, icons |
 | `docs/decisions.md` | Choices made where the spec or the design said nothing |
@@ -37,6 +38,7 @@ README.md is for users. The notes for working on the code are in `docs/`:
 - `Player::process` and the effects allocate nothing and only try-lock.
 - Randomness is hash-seeded, so a drag to the DAW renders exactly what played.
 - Pattern presets are saved by index: keep old indices, append new ones.
+- When a change touches an area, update its `docs/areas/` file in the same commit (code map, tests, open items).
 
 ## Design file
 

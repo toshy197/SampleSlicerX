@@ -1,0 +1,63 @@
+# Loops: loading, circles, loop settings, slicing, stretch, library
+
+## What the user sees
+
+Up to 4 loops. Each shows as a circle (`Orbs`) whose dots are its slices; lines trace the sequence
+through them. Pointing at a circle shows its tools; Delete on a circle asks first (Delete "name"?
+Cancel / Delete). The loop settings panel (650,113, 510 x 448) holds the loop's waveform, slicing
+mode (Transient, RMS, Fixed, Grid, One Shot) with its settings, range, tempo, key (Auto or set),
+pitch, gain, Stretch, Mute, Solo, Drum, and the trash button *Remove this loop*. Slicing settings
+wait in `pending` until *Apply Slicing*. The wave strip under it picks a slice, types its start,
+zooms, adds or removes markers (double-click). The sample library dialog browses the user's loop
+folder by category.
+
+## Code map
+
+| File | Symbols |
+|---|---|
+| `Core/Types.h` | `Loop` (source, slicing, tempo, key, pitch, gain, stretch/mute/solo/drum, `starts`, `end`, `id`; the worker's `processed`, `pStarts`, `pEnd`, `pBpm`, `pSemis`, `pId`), `SliceSettings`, `SliceMode`, `kMaxLoops = 4`, `kMaxSlices = 288`, `kMinSliceSamples = 256` |
+| `Core/Slicer.h/.cpp` | The five slicing modes, `estimateBpm` (assumes 1, 2, 4, 8 or 16 bars), `detectKey` (Krumhansl–Schmuckler; minor tonic plus a major flag), `keyName` |
+| `Core/Project.cpp` | `SharedProject::setLoop` (refuses audio too short to slice), `removeLoop`, `reslice`, `addMarker`, `removeMarker`, `moveMarker`, `installProcessed`; `masterKey`, `totalSemitones` (global + loop pitch + key matching) |
+| `Core/Stretch.h/.cpp` | `stretchAndShift` (Signalsmith, fixed seed, in pieces of 8192 input samples with a `cancelled` callback) |
+| `Core/StretchWorker.h/.cpp` | Background thread: `wanted` / `matches` (does a loop need a new stretch), `update` (one loop at a time, stops on `threadShouldExit`), `stop` |
+| `Core/Library.h/.cpp` | `Library` thread: scan (subfolders are categories, up to 5000 files), `analyse`, cache `library.xml`, `randomFile` |
+| `Core/AudioFiles.h/.cpp` | Read audio formats JUCE knows; write 32-bit float WAV |
+| `PluginProcessor.cpp` | `loadLoop`, `randomizeSamples`, `setLibraryFolder`, `previewFile` / `stopFilePreview` |
+| `UI/Orbs.h` | `Orbs` (circles, dots, hover box `shownName`, tool strip, delete question) |
+| `UI/LoopPanel.h` | `ModeTile`, `LoopWave`, `LoopPanel` (settings, `pending`, `remove` button), `WaveStrip` (selection, start box, markers, zoom, range handles, Delete) |
+| `UI/LibraryPanel.h` | `LibraryPanel` (list, categories, search, Sort, Added mark by file path) |
+| `UI/Editor.h` | `AddSample` (the empty-slot button), `LoopInfo`, `Root` (file drop from Explorer) |
+
+## How it flows
+
+Load (drop, Add a sample, library) -> `loadLoop` reads the file -> `setLoop` slices it, estimates
+tempo and key, gives it a new `id` -> the stretch worker sees `wanted != matches` and builds
+`processed` at the host tempo and the matched key -> `installProcessed` commits it if the loop's
+`id` is unchanged -> playing voices on the old buffer fade out over 5 ms; the next hit uses the new.
+Playback uses `source` while `processed` is null.
+
+## Rules
+
+- A loop's `id` changes whenever its audio changes; the worker installs only for the `id` it stretched.
+- The worker and library threads must stop promptly: check `threadShouldExit` inside long work.
+- Every buffer swap goes through `commit()`, which retires old buffers; `collectGarbage` frees them only when nothing else holds them (`use_count == 1`). The audio thread never frees audio.
+- Slicing settings change only on *Apply Slicing* (markers and range handles excepted).
+
+## Tests
+
+- `CoreTest`: `testSlicing`, `testTempoAndKey`, `testStretch`.
+- `ProjectTest`: `testLoading`, `testKeyMatching`, `testMoveMarker`, `testMarkersAndUndo`, `testProcessed`.
+- `ProcessorTest`: `testLibrary`, `testWorkerStopsQuickly`.
+- `UiTest`: library (`02_*`, `03_library`), circles (`07c_three_circles`, `07d_four_circles`, `08a_hover_slice`, `08b_delete_question`, `08b_key`), loop settings per mode (`09`–`11d`), slice start and strip zoom (`11a`, `11b`).
+
+## Open
+
+- Review 2.5 (left by the owner): the library scan runs in the processor's constructor on the calling thread; every instance scans and writes the same cache.
+- Owner's ideas (12-07): the trash button in loop settings asks before removing, like the circles; *Apply Slicing* closes loop settings and goes back to the main screen.
+- Not checked: slicing and key detection on many real loops; file choosers and drops from Explorer; the library's notice for a file that fails to load.
+
+## Past bugs
+
+- Closing during a long stretch waited up to 20 s (review 2.4): fixed in 1.12.
+- *Added* in the library matched names, not paths; failed loads were silent (review 4.3): fixed in 1.5.
+- Double-click on the strip added markers outside the area (review 4.2): fixed in 1.5.

@@ -1,0 +1,51 @@
+# UI shell: window, themes, fonts, scale, top bar, settings, shared widgets
+
+## What the user sees
+
+One window at a fixed design size (layout in `docs/ui-layout.md`), scaled 50 % to 300 % from
+Settings. Themes (Original and others; some light) switch at once, also across two open windows.
+The top bar: drag to DAW (with passes), Settings, library, Play with the tempo under it, Randomize,
+Samples, Slices, guide, pitch, output level, MIDI only. Tabs in the lower panel: the keyboard and the
+effects. Popovers (settings, guide, scales, Rnd / Clear, presets) open over the screen. Space
+toggles the internal Play when the DAW is not playing.
+
+## Code map
+
+| File | Symbols |
+|---|---|
+| `UI/Theme.h` | `Theme` (colours, `light`), `makeTheme`, `themes()`, `setTheme`, `activeTheme`; `col::` colours (references into `activeTheme`); fonts `pt (size, Weight, tracking)` and `drawLabel`; `LookAndFeel` (popup menus and tooltips in theme colours); widgets `Btn`, `Toggle`, `Drag` (value box or ring: `style`, `pixels`, `steps`, `def`, `get` / `set` / `show`, `begin` / `end` gestures; wheel moves one step), `Overlay`, `Popover`; `Context` |
+| `UI/Icons.h` | Icon names for `Resources/icons/*.svg` and the loader |
+| `UI/Editor.h/.cpp` | `Backdrop` (stars, or a theme's halftone field cached at the pixel scale), `LoopInfo`, `AddSample`, `TabBtn`, `Root` (layout, file drops, drag container), `ChopShopEditor` (scale from settings, 30 Hz timer, `keyPressed` for Space) |
+| `UI/TopBar.h` | `DragAudioButton`, `ThemeChip`, `SettingsPanel` (display, theme, about; sizes 50–300 %; Animations), `GuidePanel`, `Switch`, `TopBar` (the tempo box `tempo` shown while `tempoFromHost()` is false, `bpmArea()`) |
+| `Resources/fonts/` | Inter, Pixelify Sans (titles, 17 pt and up), Departure Mono (wordmark and values) |
+
+`Context` carries `view` (a copy of the project for drawing), `selectedLoop`, `selectedCell`,
+`sync()`, `edit()`, `gestureEdit()` (many edits, one undo step), `setParam()`, `param()`.
+
+## How it flows
+
+Every edit goes `ctx.edit` -> `SharedProject::edit` -> `ctx.sync()` copies the project into `ctx.view` -> `changed` tells views to re-read.
+The editor's 30 Hz timer reads the processor's atomics (playhead, sounding slice, tempo, effect displays) and repaints only what moved.
+
+## Rules
+
+- Widgets keep pointers to `col::` colours, never copies, so a theme switch shows on the next repaint.
+- The UI never touches the audio thread's data directly; it reads atomics or `ctx.view`, and writes through `ctx.edit` or parameters.
+- Repaint only what changed: the playhead, the sounding dot, knobs the host moved; graphs when the project changes.
+- No SuperSlicer or Virtual Riot names, logos, screenshots or sounds anywhere in the UI.
+- Popups and async callbacks must check that their component still exists.
+
+## Tests
+
+- `UiTest` (one long `main`): builds the editor headless, clicks through every screen, checks behaviour, and with a folder argument writes a PNG per screen (`01_empty` ... `16_design_state`) and `00_icons.png`. Settings (`01a`–`01c`), scaled 75 % (`15_scaled_75`), the design-file state (`16_design_state`), the tempo box checks (1.12). `SSX_SHOT_THEME` / `SSX_SHOT_SCALE` pick the snapshots' theme and pixel scale for the user manual (`docs/manual/build-manual.ps1`); a UI change means new manual pictures and text.
+
+## Open
+
+- Owner's idea (12-07): type a number into the tempo box, and into `Drag` boxes generally (Grains Time too).
+- Review 1.5 (left by the owner): a drag to the DAW stretches and renders on the message thread inside `mouseDrag`; the window freezes for long renders.
+- Not checked on a real screen: themes and fonts at 50–300 % with Windows display scaling, popup menus and tooltips in theme fonts, two windows switching theme together, the Standalone tempo box, Space inside a DAW.
+
+## Past bugs
+
+- Popup menus used JUCE's grey-blue in every theme until 1.4.1.
+- The rule "the DAW took over, Play goes off" lived in the editor timer, so it failed with the window closed (review 4.1): moved to the processor in 1.5.

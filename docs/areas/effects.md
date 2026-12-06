@@ -1,0 +1,62 @@
+# Effects: the Effects tab, eight effects, three chains
+
+## What the user sees
+
+The Effects tab (lower panel): three chains (bus 1, bus 2, master), four slots each, shown as cards.
+An empty card offers *+ Add effect* (a picker of the eight effects). A card's header: power, the
+effect's name (its menu), the grip (drag onto another card to reorder), ‹ mode ›, the effect's
+button, ×. Under it: rings, sliders and a graph. Cells send to bus 1 / bus 2 from the sequencer.
+
+The eight effects and their modes (`FxInfo.cpp`): Delay (Digital, Tape, Ping Pong, Ambient),
+Reverb (Hall, Plate, Shimmer on an 8-line FDN; Convolve from synthesised impulses), Dynamics
+(Compressor with three styles, or OTT by its button; Auto and Clip toggles), Distortion (Soft Clip,
+Hard Clip, Fuzz, Fold, Crunch, Bit Crush), Filter (the mode is the LFO shape: Sine, Triangle, Saw,
+Square), Glitch (one mode; Sync button), Grains (one mode; Sync button; Time box in the header),
+Shaper (presets such as Pump, Gate, Ramp Up, Ramp Down, and a drawn curve).
+
+## Code map
+
+| File | Symbols |
+|---|---|
+| `Core/Types.h` | `FxType`, `FxSlot` (type, mode, on, `p[12]` all 0..1, shaper `points`), `FxChain` (4 slots, level), `kFxSlots = 4`, `kChains = 3`, `kFxParams = 12` |
+| `Core/Fx.h` | Named knob indices per effect (`delayp`, `reverbp`, `distp`, `crushp`, `shaperp`, `dynp`, `ottp`, `filterp`, `glitchp`, `grainp`); shared maths for DSP and graphs (`distortionCurve`, `filterResponseDb`, `compressorReductionDb`, `shapeAt`, `glitchPeriod`, `glitchAction`, `grainInterval`, `grainAt`, `fxSeed`); `FxDisplay` (atomics the editor reads); `FxProcessor`, `ImpulseResponses`, `FxRack` |
+| `Core/Fx.cpp` | Building blocks `Ring` (lazy clear: reads older than `filled` are 0), `Lowpass8`, `Shifter`, `Svf`, `Detector`, `Fdn`. `FxProcessor::State` with one function per effect: `delay`, `reverbProcess` (Convolve runs at 44.1/48 kHz inside: `convFactor`, `convDown`, `convUp`), `dynamics`, `distortion`, `filter`, `glitch` (Glitch and Grains), `shaper`. `FxProcessor::prepare / rest / reset / process`; `FxRack::process` (chain sleep after 4 s of silence in and out) |
+| `Core/FxInfo.cpp` | Knob metadata per type and mode (`fxInfo`, `fxModeCount`, `fxParam` for what the slot shows now, `fxValueText`, `defaultSlot`, `shaperPreset`, impulse names) |
+| `Core/Engine.cpp` | Player -> dry + bus 1 + bus 2 -> master -> duck -> + guide -> output gain, in chunks of 512 (`kChunk`); `renderMix` for the drag |
+| `Core/Project.cpp` | `migrateSlot`, `migrateDynamics` (state version 5; older slots moved on load) |
+| `UI/EffectsView.h` | `CardLayout` / `cardLayout` (which knobs are rings, sliders, the header button, the header box), `FxSlotView` (a card: `power`, `title`, mode arrows, `toggles`, `picks`, `bend`), graphs `CurveEditor`, `RangeGraph`, `FilterGraph`, `DynamicsGraph`, `GlitchGraph`, `GrainGraph`, `DistortionGraph`, `ImpulseList`; `EffectsView` (the tab, drop target for reordering) |
+
+## How it flows
+
+Knob drag -> `ctx.edit` changes `FxSlot::p[i]` -> the audio thread's project copy -> `FxRack::process` per chain -> `FxProcessor::process` picks the effect by type and clamps the mode.
+The processor writes `FxDisplay` once per block; graphs read it on the editor's 30 Hz timer and repaint only when what they show moved and the card is visible.
+
+## Rules
+
+- No allocation and no locks on the audio thread: rings and IR histories are allocated in `prepare`. Switching an effect must not zero large buffers on the audio thread (use the lazy clear).
+- A mode is clamped to the type's mode count on load and in `process`.
+- Graphs and DSP share the same maths functions; change both or neither.
+- Glitch and Grains decisions hash the song position and `fxSeed (chain, slot)`, so two slots differ and a drag renders what played.
+- Knob values are 0..1 in the project; `FxInfo` maps them to units. Old projects are moved by `migrateSlot`; the state version goes up when the meaning of a stored value changes.
+- `FxInfo` knob names may be null for unused knobs: never compare them without a check.
+
+## Tests
+
+- `FxTest` (largest): `testEveryMode`, `testEngine`, `testIdleCost`, `testModeOutOfRange`, `testExtremeHostTempo`, `testRenderFromLap`, Glitch and Grains schedule tests, `testSlotsIndependent`, one test per effect (`testDelay` ... `testDynamics`), `testRestClearsDisplay`, `testConvolveRates` (44.1/48 kHz output pinned), `testSwitchIsCheap`, `testFreeKnobLabels`.
+- `ProjectTest`: `testTwelveKnobs`, `testGlitchMigration`, `testGrainsMigration`, `testMigration`.
+- `ProcessorTest`: `testEffectsThroughProcessor`.
+- `UiTest`: `13a_effects_picker`, `13_effects_master`, `14_effects_bus1`, the per-theme card sheets `13b_effect_cards_*`.
+
+## Open
+
+- Review 1.4 part 3: three long Convolve slots at 192 kHz with 512-sample blocks peaked at 117 % of a block once (bench). Non-uniform partitions would fix it; not done. Part 4 (allocate rings only for effects that use them) declined by the owner.
+- Grains *Time* box (10–1000 ms): drag and wheel only, no typing. The owner's typed tempo box wish would share the same typed entry for `Drag` boxes.
+- Owner's idea (12-07): the on/off state must read clearly, not by colour alone: a square around the power switch whose background flips between on and off. Ask the owner for reference images before designing.
+- Not checked by ear or on screen: most of the 1.8 / 1.9 effects, the cards at 50–300 % in FL Studio (list in `docs/status.md`).
+
+## Past bugs
+
+- 1.4.0 crashed in FL Studio on the Convolve reverb and on comparing a null knob name; the six tests and pluginval did not catch it.
+- A loaded mode beyond the type's count indexed past the end (review 1.1): fixed in 1.5.
+- Glitch and Grains in two slots made the same choices (review 3.3): fixed with `fxSeed`.
+- Convolve cost 165 % of a core at 192 kHz and switching an effect wiped buffers for 5.8 ms (review 1.4 parts 1–2): fixed in 1.11.2.
