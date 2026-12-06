@@ -694,6 +694,8 @@ struct Drag : juce::Component, juce::SettableTooltipClient
     bool frame = true;                // box: the border
     float points = 11.f;              // box: text size
     float disc = 19.f;                // mini: the knob's size
+    float barWidth = 40.f;            // strip: the bar's length
+    bool wholeValue = false;          // strip: hovered or dragged, the value replaces name and bar
     const juce::Colour* boxFill = &col::panel;   // box: the fill, a col:: colour
     bool over = false, held = false;
 
@@ -734,15 +736,20 @@ struct Drag : juce::Component, juce::SettableTooltipClient
         }
         if (style == Style::strip)
         {
-            const juce::Rectangle<float> bar ((float) getWidth() - 40.f, (float) getHeight() * 0.5f - 2.f, 40.f, 4.f);
-            drawLabel (g, shownText(), { 0, 0, getWidth() - 46, getHeight() }, over || held ? col::text : col::soft, 9.f,
+            if (wholeValue && (over || held))   // a short strip: the value takes its whole width while hovered or dragged
+            {
+                drawLabel (g, valueText(), getLocalBounds(), col::text, 9.f, juce::Justification::centred);
+                return;
+            }
+            const juce::Rectangle<float> bar ((float) getWidth() - barWidth, (float) getHeight() * 0.5f - 2.f, barWidth, 4.f);
+            drawLabel (g, shownText(), { 0, 0, getWidth() - (int) barWidth - 6, getHeight() }, over || held ? col::text : col::soft, 9.f,
                        juce::Justification::centredRight);
             g.setColour (col::lane);
             g.fillRoundedRectangle (bar, 2.f);
             g.setColour (col::accent);
             g.fillRoundedRectangle (bar.withWidth (juce::jmax (2.f, bar.getWidth() * v)), 2.f);
             g.setColour (over || held ? col::hot : col::text);
-            g.fillRoundedRectangle (juce::Rectangle<float> (3.f, 8.f).withCentre ({ bar.getX() + juce::jlimit (1.5f, 38.5f, 40.f * v), bar.getCentreY() }), 1.f);
+            g.fillRoundedRectangle (juce::Rectangle<float> (3.f, 8.f).withCentre ({ bar.getX() + juce::jlimit (1.5f, barWidth - 1.5f, barWidth * v), bar.getCentreY() }), 1.f);
             return;
         }
 

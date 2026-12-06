@@ -1109,6 +1109,8 @@ int main (int argc, char** argv)
                     if (dyn) for (auto& b : card.toggles) head.push_back (&b);
                     else if (modes > 1) for (auto* b : { &card.modePrev, &card.modeName, &card.modeNext }) head.push_back (b);
                     if (card.button.isVisible()) head.push_back (&card.button);
+                    const int box = ui::cardLayout ((FxType) t).box;   // 1.10: Grains' Time box sits in the header
+                    if (box >= 0) head.push_back (&card.knobs[(size_t) box]);
                     if (modes == 1 && card.modeName.isVisible()) outside.add (here + " a mode box with one mode");
                     for (size_t a = 0; a < head.size(); ++a)
                     {
@@ -1120,13 +1122,14 @@ int main (int argc, char** argv)
                     }
                     const auto grip = card.gripArea();
                     const int nextX = dyn ? card.toggles[0].getX() : modes > 1 ? card.modePrev.getX()
+                                    : box >= 0 ? card.knobs[(size_t) box].getX()
                                     : card.button.isVisible() ? card.button.getX() : card.close.getX();
                     if (grip.getX() < card.title.getRight() || grip.getRight() > nextX)
                         clash.add (here + " grip");
                     for (int i = 0; i < kFxParams; ++i)
                     {
                         auto& k = card.knobs[(size_t) i];
-                        if (! k.isVisible()) continue;
+                        if (! k.isVisible() || i == box) continue;
                         if (k.getY() < 34 || k.getBottom() > 172 || k.getX() < 4 || k.getRight() > card.getWidth() - 4)
                             outside.add (here + " knob " + juce::String (i));
                         for (int j = i + 1; j < kFxParams; ++j)
@@ -1384,7 +1387,7 @@ int main (int argc, char** argv)
             const std::pair<FxType, int> cards[] { { FxType::Delay, 0 }, { FxType::Delay, 1 }, { FxType::Reverb, 0 }, { FxType::Reverb, 3 },
                                                    { FxType::Distortion, 0 }, { FxType::Distortion, 5 }, { FxType::Shaper, 0 },
                                                    { FxType::Filter, 0 }, { FxType::Dynamics, 0 }, { FxType::Dynamics, 1 },
-                                                   { FxType::Glitch, 0 } };
+                                                   { FxType::Glitch, 0 }, { FxType::Grains, 0 } };
             for (auto [t, m] : cards)
             {
                 card.chooseType (t);
@@ -1393,7 +1396,8 @@ int main (int argc, char** argv)
                                        : card.shape.isVisible() ? (juce::Component*) &card.shape
                                        : card.filter.isVisible() ? (juce::Component*) &card.filter
                                        : card.dynamics.isVisible() ? (juce::Component*) &card.dynamics
-                                       : card.glitch.isVisible() ? (juce::Component*) &card.glitch : (juce::Component*) &card.curve;
+                                       : card.glitch.isVisible() ? (juce::Component*) &card.glitch
+                                       : card.grains.isVisible() ? (juce::Component*) &card.grains : (juce::Component*) &card.curve;
                 const double graphMs = timeOf (*graph), cardMs = timeOf (card);
                 worst = std::max (worst, cardMs);
                 std::printf ("  paint %-10s %-9s graph %.3f ms, card %.3f ms\n", fxName (t), fxInfo (t, m).name, graphMs, cardMs);
@@ -1410,7 +1414,7 @@ int main (int argc, char** argv)
                 {
                     editor->setTheme (theme);
                     std::vector<std::pair<FxType, int>> all;
-                    for (auto t : { FxType::Delay, FxType::Reverb, FxType::Distortion, FxType::Filter, FxType::Dynamics, FxType::Glitch })
+                    for (auto t : { FxType::Delay, FxType::Reverb, FxType::Distortion, FxType::Filter, FxType::Dynamics, FxType::Glitch, FxType::Grains })
                         for (int m = 0; m < fxModeCount (t); ++m) all.push_back ({ t, m });
                     juce::Image sheet (juce::Image::ARGB, 4 * (card.getWidth() + 8), ((int) all.size() + 3) / 4 * (card.getHeight() + 8), true);
                     {
@@ -1657,6 +1661,72 @@ int main (int argc, char** argv)
             editor->setAnimations (false);
             for (int i = 0; i < 30; ++i) { position += g.period() * 0.5; root.tick(); }
             CHECK (g.repaintsAsked == asked, "Animations off: 30 ticks repaint the lanes 0 times");
+            editor->setAnimations (true);
+            g.readPosition = nullptr;
+            card.chooseType (FxType::None);
+        }
+
+        // 1.10: the Grains card. Time and Sync in the header, a slider over four knobs, the grains as lines
+        {
+            auto& card = *fx.slots[0];
+            auto now = [&view] () -> const cs::FxSlot& { return view.chains[2].slots[0]; };
+            card.chooseType (FxType::Grains);
+            auto& box = card.knobs[grainp::time];
+            CHECK (card.button.isVisible() && card.button.label == "Sync" && ! card.modeName.isVisible()
+                       && box.isVisible() && box.style == ui::Drag::Style::box && box.valueText() == "150 ms"
+                       && box.getY() >= 5 && box.getBottom() <= 30 && box.getRight() <= card.button.getX()
+                       && box.getX() > card.gripArea().getRight(),
+                   "Grains: Time box and Sync in the header, no mode box");
+            const int rings[] { grainp::rate, grainp::size, grainp::pitch, grainp::feedback, grainp::mix };
+            const int strips[] { grainp::rateRnd, grainp::sizeRnd, grainp::octave, grainp::duck };
+            const int under[] { 0, 1, 2, 4 };
+            bool row = true, over = true;
+            for (int i : rings) row = row && card.knobs[(size_t) i].isVisible() && card.knobs[(size_t) i].getY() == 106;
+            for (int j = 0; j < 4; ++j)
+            {
+                const auto& sl = card.knobs[(size_t) strips[j]];
+                const auto& k = card.knobs[(size_t) rings[under[j]]];
+                over = over && sl.isVisible() && sl.style == ui::Drag::Style::strip && sl.getY() == 84
+                       && sl.getX() >= k.getX() && sl.getRight() <= k.getRight() && sl.barWidth >= 18.f;
+            }
+            CHECK (row && over, "Grains: Rate, Size, Pitch, Feedback, Mix; Rnd, Rnd, Oct, Duck each over its knob");
+            CHECK (juce::String (card.knobs[grainp::octave].name) == "Oct" && juce::String (card.knobs[grainp::duck].name) == "Duck",
+                   "Grains: the sliders' names");
+            drag (box, { 20.f, 10.f }, { 20.f, -20.f });
+            CHECK (now().p[grainp::time] > 0.6f, "dragging the Time box up raises Time");
+            doubleClick (box, { 20.f, 10.f });
+            CHECK (std::abs (now().p[grainp::time] - 0.588f) < 1.0e-6f, "double-click resets Time");
+
+            auto& g = card.grains;
+            CHECK (g.isVisible() && g.getBounds() == card.graphArea(), "Grains shows its grain view");
+            double position = -1.0;
+            g.readPosition = [&position] { return position; };
+            editor->setAnimations (true);
+            root.tick();
+            const auto& lines = g.lines();
+            const double interval = g.interval(), sr = g.sampleRate();
+            CHECK (std::abs (interval - grainInterval (now(), sr, g.display().bpm.load())) < 1.0e-9, "the grain view uses the effect's interval");
+            const auto first = grainAt (now(), 0, fxSeed (2, 0), interval, sr);
+            int expected = 0;
+            for (int64_t k = 0; (double) k * interval < g.windowSamples(); ++k)
+                if (grainAt (now(), k, fxSeed (2, 0), interval, sr).start < (int64_t) g.windowSamples()) ++expected;
+            bool rowsOk = ! lines.empty();
+            for (const auto& l : lines) rowsOk = rowsOk && l.row >= 0 && l.row < ui::GrainGraph::kRows && l.x1 > l.x0;
+            CHECK ((int) lines.size() == expected && rowsOk && std::abs (lines.front().x0 - g.xOf ((double) first.start)) < 0.5f,
+                   "nothing playing: the grains of the song's first 2 s, one line each");
+
+            position = 3.0 * sr;
+            root.tick();
+            int asked = g.repaintsAsked;
+            position += 0.1 * sr;
+            root.tick();
+            CHECK (g.repaintsAsked == asked + 1, "playing: the grains scroll with the song");
+            asked = g.repaintsAsked;
+            root.tick();
+            CHECK (g.repaintsAsked == asked, "a position that did not move repaints nothing");
+            editor->setAnimations (false);
+            for (int i = 0; i < 30; ++i) { position += 0.05 * sr; root.tick(); }
+            CHECK (g.repaintsAsked == asked, "Animations off: 30 ticks repaint the grains 0 times");
             editor->setAnimations (true);
             g.readPosition = nullptr;
             card.chooseType (FxType::None);

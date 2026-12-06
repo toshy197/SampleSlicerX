@@ -588,6 +588,89 @@ struct GlitchGraph : LiveGraph
     }
 };
 
+// Grains (1.10): each grain a line as long as it sounds, brightest in its middle, in the first of six rows free
+// when it starts. As Glitch: the effect's own hashed schedule; playing, about 2 s up to now; otherwise the song's
+// first 2 s, still.
+struct GrainGraph : LiveGraph
+{
+    static constexpr int kRows = 6, kLookBack = 24;
+    static constexpr double kWindowSeconds = 2.0;
+    struct Line { int row = 0; float x0 = 0.f, x1 = 0.f; };
+    std::function<double()> readPosition;   // for tests; otherwise the processor's display
+    double shownPos = -1.0;                 // the song position at the right edge; -1: still
+
+    using LiveGraph::LiveGraph;
+
+    const cs::FxDisplay& display() const { return ctx.proc.fxDisplay (chain, slot); }
+    double sampleRate() const    { return (double) display().sampleRate.load (std::memory_order_relaxed); }
+    double interval() const      { return cs::grainInterval (fx(), sampleRate(), (double) display().bpm.load (std::memory_order_relaxed)); }
+    double windowSamples() const { return kWindowSeconds * sampleRate(); }
+    double windowStart() const   { return shownPos < 0.0 ? 0.0 : shownPos - windowSamples(); }
+    float xOf (double at) const
+    {
+        const auto r = getLocalBounds().toFloat();
+        return r.getX() + 2.f + (r.getWidth() - 4.f) * (float) ((at - windowStart()) / windowSamples());
+    }
+
+    // The grains in the window. Rows: each grain takes the first row free when it starts, counted from
+    // kLookBack grains before the window so a row does not jump while the window scrolls.
+    const std::vector<Line>& lines() const
+    {
+        cache.clear();
+        const double t0 = windowStart(), t1 = t0 + windowSamples(), step = interval(), sr = sampleRate();
+        const auto seed = cs::fxSeed (chain, slot);
+        const double longest = 0.4 * 1.8 * sr;   // Size 400 ms, Rnd +80 %
+        std::array<int64_t, kRows> freeAt;
+        freeAt.fill (std::numeric_limits<int64_t>::min());
+        const auto from = juce::jmax ((int64_t) 0, (int64_t) std::floor ((t0 - longest) / step) - kLookBack);
+        const auto to = (int64_t) std::floor (t1 / step);
+        for (auto k = from; k <= to; ++k)
+        {
+            const auto e = cs::grainAt (fx(), k, seed, step, sr);
+            int row = -1;
+            for (int i = 0; i < kRows && row < 0; ++i)
+                if (freeAt[(size_t) i] <= e.start) row = i;
+            if (row < 0) row = (int) (k % kRows);   // all six busy: share one
+            freeAt[(size_t) row] = e.start + e.length;
+            if ((double) e.start < t1 && (double) (e.start + e.length) > t0)
+                cache.push_back ({ row, xOf ((double) e.start), xOf ((double) (e.start + e.length)) });
+        }
+        return cache;
+    }
+
+    void tick() override
+    {
+        if (! live()) { shownPos = -1.0; return; }
+        const double pos = readPosition ? readPosition() : display().position.load (std::memory_order_relaxed);
+        const double at = pos < 0.0 ? -1.0 : pos;
+        const bool moved = (at < 0.0) != (shownPos < 0.0) || std::abs (at - shownPos) > windowSamples() / 500.0;
+        if (! moved) return;
+        shownPos = at;
+        askRepaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto r = getLocalBounds().toFloat();
+        rbox (g, r, col::field, col::line, 3.f);
+        const float rowH = (r.getHeight() - 6.f) / (float) kRows;
+        g.saveState();
+        g.reduceClipRegion (r.reduced (2.f).toNearestInt());
+        for (const auto& l : lines())
+        {
+            const float y = r.getY() + 3.f + rowH * ((float) l.row + 0.5f);
+            juce::ColourGradient fill (col::accent.withAlpha (0.2f), l.x0, y, col::accent.withAlpha (0.2f), l.x1, y, false);
+            fill.addColour (0.5, col::accent.withAlpha (0.95f));
+            g.setGradientFill (fill);
+            g.fillRect (juce::Rectangle<float> (l.x0, y - 1.f, juce::jmax (1.5f, l.x1 - l.x0), 2.f));
+        }
+        g.restoreState();
+    }
+
+private:
+    mutable std::vector<Line> cache;
+};
+
 // Distortion: the transfer curve of the mode at the current Drive (Bitcrush: the staircase of its Bits),
 // with the straight line dotted behind it; or, on the Tone tab, the tone filter's response.
 struct DistortionGraph : SlotGraph
@@ -721,6 +804,8 @@ struct CardLayout
     std::vector<int> rings, strips;
     int button = -1;   // the parameter the header's button switches, or -1
     bool graph = true; // a graph fills the box under the header: one ring row; without one, six or more split in two
+    int box = -1;      // a knob shown as a value box in the header (Grains' Time), or -1
+    std::vector<int> over;   // per slider, the ring column it sits over; empty: right-aligned
 };
 
 inline const CardLayout& cardLayout (cs::FxType t)
@@ -729,7 +814,6 @@ inline const CardLayout& cardLayout (cs::FxType t)
     static const std::array<CardLayout, kFxTypes> table = []
     {
         std::array<CardLayout, kFxTypes> l;
-        const std::vector<int> all { 0, 1, 2, 3, 4, 5, 6, 7 };
         l[(size_t) FxType::Delay]      = { { delayp::time, delayp::feedback, delayp::flutter, delayp::noise, delayp::mix },
                                            { delayp::duck, delayp::drop }, delayp::sync };
         l[(size_t) FxType::Reverb]     = { { reverbp::preDelay, reverbp::decay, reverbp::size, reverbp::damping, reverbp::mix },
@@ -742,7 +826,9 @@ inline const CardLayout& cardLayout (cs::FxType t)
         l[(size_t) FxType::Dynamics]   = { { 0, 1, dynp::up, dynp::down, dynp::makeup, dynp::mix }, { dynp::limit }, -1 };
         l[(size_t) FxType::Glitch]     = { { glitchp::stutter, glitchp::drop, glitchp::reverse, glitchp::octave, glitchp::mix },
                                            { glitchp::rate }, glitchp::sync };
-        l[(size_t) FxType::Grains]     = { all, {}, -1, false };
+        l[(size_t) FxType::Grains]     = { { grainp::rate, grainp::size, grainp::pitch, grainp::feedback, grainp::mix },
+                                           { grainp::rateRnd, grainp::sizeRnd, grainp::octave, grainp::duck }, grainp::sync, true,
+                                           grainp::time, { 0, 1, 2, 4 } };
         return l;
     }();
     return table[(size_t) t];
@@ -769,11 +855,12 @@ struct FxSlotView : juce::Component
     FilterGraph filter;
     DynamicsGraph dynamics;
     GlitchGraph glitch;
+    GrainGraph grains;
     bool picking = false;
 
     static constexpr int kHeadY = 7, kHeadH = 20;
 
-    FxSlotView (Context& c, int& chainRef, int index) : ctx (c), chain (chainRef), slot (index), curve (c), range (c), shape (c), impulses (c), filter (c), dynamics (c), glitch (c)
+    FxSlotView (Context& c, int& chainRef, int index) : ctx (c), chain (chainRef), slot (index), curve (c), range (c), shape (c), impulses (c), filter (c), dynamics (c), glitch (c), grains (c)
     {
         power.look = Btn::Look::bare;
         power.icon = [this] (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour)
@@ -920,6 +1007,7 @@ struct FxSlotView : juce::Component
         addChildComponent (filter);
         addChildComponent (dynamics);
         addChildComponent (glitch);
+        addChildComponent (grains);
     }
 
     const cs::FxSlot& fx() const { return ctx.view.chains[(size_t) chain].slots[(size_t) slot]; }
@@ -1082,7 +1170,7 @@ struct FxSlotView : juce::Component
             const int y = twoRows && row == 0 ? 34 : 106;
             knobs[(size_t) rings[(size_t) j]].setBounds (13 + cell * (j - row * perRow), y, cell, 47);
         }
-        // sliders: right-aligned on y 84-96, the name before each bar
+        // sliders on y 84-96, the name before each bar: right-aligned, or each over its knob (Grains)
         int right = 265;
         for (int j = (int) strips.size() - 1; j >= 0; --j)
         {
@@ -1094,9 +1182,32 @@ struct FxSlotView : juce::Component
                                       juce::GlyphArrangement::getStringWidth (font, "100%"));
             for (float v : { 0.f, 0.5f, 1.f })
                 label = juce::jmax (label, juce::GlyphArrangement::getStringWidth (font, knobs[(size_t) i].show (v)));
+            auto& k = knobs[(size_t) i];
+            const auto at = std::find (layout.strips.begin(), layout.strips.end(), i) - layout.strips.begin();
+            if (! layout.over.empty() && at < (std::ptrdiff_t) layout.over.size())
+            {
+                // over its knob: room for the name only; the value takes the whole strip while held
+                const int w = cell;
+                const float name = juce::GlyphArrangement::getStringWidth (font, k.name);
+                k.barWidth = (float) juce::jmax (10, w - 6 - (int) std::ceil (name) - 1);
+                k.wholeValue = true;
+                k.setBounds (13 + cell * layout.over[(size_t) at], 84, w, 12);
+                continue;
+            }
+            k.barWidth = 40.f;
+            k.wholeValue = false;
             const int w = 46 + (int) std::ceil (label) + 2;
-            knobs[(size_t) i].setBounds (right - w, 84, w, 12);
+            k.setBounds (right - w, 84, w, 12);
             right -= w + 10;
+        }
+        // the header's value box (Grains' Time)
+        if (has && layout.box >= 0)
+        {
+            setUp (layout.box, Drag::Style::box);
+            auto& b = knobs[(size_t) layout.box];
+            b.points = 9.5f;
+            b.pixels = 160.f;
+            layoutHeader();
         }
         curve.chain = chain;
         curve.slot = slot;
@@ -1106,7 +1217,7 @@ struct FxSlotView : juce::Component
         bend.setVisible (has && shaper);
         bend.setBounds (13 + cell * n, 106, cell, 47);
         updateBend();
-        for (SlotGraph* graph : { (SlotGraph*) &range, (SlotGraph*) &shape, (SlotGraph*) &impulses, (SlotGraph*) &filter, (SlotGraph*) &dynamics, (SlotGraph*) &glitch })
+        for (SlotGraph* graph : { (SlotGraph*) &range, (SlotGraph*) &shape, (SlotGraph*) &impulses, (SlotGraph*) &filter, (SlotGraph*) &dynamics, (SlotGraph*) &glitch, (SlotGraph*) &grains })
         {
             graph->chain = chain;
             graph->slot = slot;
@@ -1131,6 +1242,8 @@ struct FxSlotView : juce::Component
         dynamics.repaint();
         glitch.setVisible (f.type == cs::FxType::Glitch);
         glitch.repaint();
+        grains.setVisible (f.type == cs::FxType::Grains);
+        grains.repaint();
         for (auto* graph : { (juce::Component*) &range, (juce::Component*) &shape, (juce::Component*) &impulses }) graph->repaint();
         for (auto* b : { &power, &title, &modePrev, &modeName, &modeNext, &button, &close }) b->repaint();
         repaint();
@@ -1166,8 +1279,19 @@ struct FxSlotView : juce::Component
             return;
         }
         const int buttonW = juce::jmax (46, (int) std::ceil (juce::GlyphArrangement::getStringWidth (pt (9.5f), button.label)) + 14);
-        const int right = button.isVisible() ? close.getX() - 4 - buttonW : close.getX();
+        int right = button.isVisible() ? close.getX() - 4 - buttonW : close.getX();
         if (button.isVisible()) button.setBounds (right, kHeadY + 1, buttonW, kHeadH - 2);
+        const int boxIndex = cardLayout (fx().type).box;
+        if (boxIndex >= 0 && knobs[(size_t) boxIndex].isVisible())
+        {
+            auto& b = knobs[(size_t) boxIndex];
+            float widest = 0.f;   // the name and the widest value it shows
+            for (float v : { 0.f, 0.5f, 1.f })
+                widest = juce::jmax (widest, juce::GlyphArrangement::getStringWidth (pt (b.points), b.name + "  " + b.show (v)));
+            const int w = (int) std::ceil (widest) + 14;
+            right -= 4 + w;
+            b.setBounds (right, kHeadY + 1, w, kHeadH - 2);
+        }
         const int left = gripArea().getRight() + 4, room = right - 4 - left;
         const float modeW = juce::GlyphArrangement::getStringWidth (pt (10.f), modeName.label) + (modeName.icon ? 20.f : 0.f);
         const int w = juce::jmin ((int) std::ceil (modeW) + 8, room - 28);
@@ -1186,6 +1310,7 @@ struct FxSlotView : juce::Component
         filter.setBounds (graphArea());
         dynamics.setBounds (graphArea());
         glitch.setBounds (graphArea());
+        grains.setBounds (graphArea());
         for (int i = 0; i < (int) picks.size(); ++i)
             picks[(size_t) i].setBounds (10 + 132 * (i % 2), 40 + 31 * (i / 2), 126, 25);
         refresh();
@@ -1279,6 +1404,7 @@ struct EffectsView : juce::Component, juce::DragAndDropTarget
             if (s->filter.isVisible()) s->filter.tick();
             if (s->dynamics.isVisible()) s->dynamics.tick();
             if (s->glitch.isVisible()) s->glitch.tick();
+            if (s->grains.isVisible()) s->grains.tick();
         }
     }
 
