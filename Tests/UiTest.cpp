@@ -1379,13 +1379,16 @@ int main (int argc, char** argv)
                 return best;
             };
             const std::pair<FxType, int> cards[] { { FxType::Delay, 0 }, { FxType::Delay, 1 }, { FxType::Reverb, 0 }, { FxType::Reverb, 3 },
-                                                   { FxType::Distortion, 0 }, { FxType::Distortion, 5 }, { FxType::Shaper, 0 } };
+                                                   { FxType::Distortion, 0 }, { FxType::Distortion, 5 }, { FxType::Shaper, 0 },
+                                                   { FxType::Filter, 0 }, { FxType::Dynamics, 0 }, { FxType::Dynamics, 1 } };
             for (auto [t, m] : cards)
             {
                 card.chooseType (t);
                 card.chooseMode (m);
                 juce::Component* graph = card.range.isVisible() ? (juce::Component*) &card.range
-                                       : card.shape.isVisible() ? (juce::Component*) &card.shape : (juce::Component*) &card.curve;
+                                       : card.shape.isVisible() ? (juce::Component*) &card.shape
+                                       : card.filter.isVisible() ? (juce::Component*) &card.filter
+                                       : card.dynamics.isVisible() ? (juce::Component*) &card.dynamics : (juce::Component*) &card.curve;
                 const double graphMs = timeOf (*graph), cardMs = timeOf (card);
                 worst = std::max (worst, cardMs);
                 std::printf ("  paint %-10s %-9s graph %.3f ms, card %.3f ms\n", fxName (t), fxInfo (t, m).name, graphMs, cardMs);
@@ -1402,7 +1405,7 @@ int main (int argc, char** argv)
                 {
                     editor->setTheme (theme);
                     std::vector<std::pair<FxType, int>> all;
-                    for (auto t : { FxType::Delay, FxType::Reverb, FxType::Distortion })
+                    for (auto t : { FxType::Delay, FxType::Reverb, FxType::Distortion, FxType::Filter, FxType::Dynamics })
                         for (int m = 0; m < fxModeCount (t); ++m) all.push_back ({ t, m });
                     juce::Image sheet (juce::Image::ARGB, 4 * (card.getWidth() + 8), ((int) all.size() + 3) / 4 * (card.getHeight() + 8), true);
                     {
@@ -1548,6 +1551,46 @@ int main (int argc, char** argv)
             root.tick();
             CHECK (std::abs (g.handle().x - g.axis().xOf (g.knobHz())) < 0.5f, "display -1: the curve sits at the knob");
             g.readCutoff = nullptr;
+            card.chooseType (FxType::None);
+        }
+
+        // 1.9: the Dynamics graphs. The gain-reduction history scrolls on the timer; OTT shows its three bands
+        {
+            auto& card = *fx.slots[0];
+            card.chooseType (FxType::Dynamics);
+            auto& g = card.dynamics;
+            CHECK (g.isVisible() && g.getBounds() == card.graphArea() && ! g.ottShown() && ! card.filter.isVisible(),
+                   "Dynamics shows the gain-reduction history");
+            CHECK (ui::DynamicsGraph::dbText (0.f) == "0.0 dB" && ui::DynamicsGraph::dbText (-3.21f) == "-3.2 dB"
+                       && ui::DynamicsGraph::dbText (2.4f) == "+2.4 dB" && ui::DynamicsGraph::dbText (-0.01f) == "0.0 dB",
+                   "dB text: 0.0 dB, -3.2 dB, +2.4 dB");
+            float reading = 0.f;
+            g.readDisplay = [&reading] (int) { return reading; };
+            editor->setAnimations (true);
+            reading = 6.f;
+            root.tick();
+            reading = 3.f;
+            root.tick();
+            CHECK (g.history.back() == 3.f && g.history[g.history.size() - 2] == 6.f, "the history scrolls");
+            reading = 0.f;
+            for (size_t i = 0; i < g.history.size(); ++i) root.tick();
+            bool flat = true;
+            for (float v : g.history) flat = flat && v == 0.f;
+            CHECK (flat, "a sleeping chain runs the history flat");
+            int asked = g.repaintsAsked;
+            root.tick();
+            root.tick();
+            CHECK (g.repaintsAsked == asked, "no repaint while nothing changes");
+            editor->setAnimations (false);
+            for (int i = 0; i < 30; ++i) { reading = (float) (i % 7); root.tick(); }
+            CHECK (g.repaintsAsked == asked, "Animations off: no repaint");
+            editor->setAnimations (true);
+            click (card.toggles[0]);
+            CHECK (g.isVisible() && g.ottShown(), "OTT shows three band meters");
+            g.readDisplay = [] (int band) { return band < 0 ? 0.f : 2.f * (float) (band + 1) - 5.f; };
+            root.tick();
+            CHECK (g.shownBands[0] == -3.f && g.shownBands[1] == -1.f && g.shownBands[2] == 1.f, "the bands follow the display");
+            g.readDisplay = nullptr;
             card.chooseType (FxType::None);
         }
 

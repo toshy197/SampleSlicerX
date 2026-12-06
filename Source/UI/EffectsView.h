@@ -416,6 +416,110 @@ struct FilterGraph : LiveGraph
     }
 };
 
+// Dynamics: the compressor's gain reduction over the last 4 s (0 dB at the top, -24 dB at the bottom), or
+// OTT's three bands, each a bar up or down from its centre for the band's gain change.
+struct DynamicsGraph : LiveGraph
+{
+    std::array<float, 120> history {};       // dB of reduction, read at 30 Hz, newest last
+    std::array<float, 3> shownBands {};      // dB
+    std::function<float (int)> readDisplay;  // for tests: -1 the reduction, 0..2 a band; otherwise the processor's display
+
+    using LiveGraph::LiveGraph;
+
+    bool ottShown() const { return fx().mode == 1; }
+    static juce::String dbText (float db)
+    {
+        const float r = std::round (db * 10.f) / 10.f;
+        if (r == 0.f) return "0.0 dB";
+        return (r > 0.f ? "+" : "") + juce::String (r, 1) + " dB";
+    }
+    float read (int what) const
+    {
+        if (readDisplay) return readDisplay (what);
+        const auto& d = ctx.proc.fxDisplay (chain, slot);
+        return what < 0 ? d.reduction.load (std::memory_order_relaxed) : d.bands[(size_t) what].load (std::memory_order_relaxed);
+    }
+
+    void tick() override
+    {
+        if (! live()) return;
+        if (ottShown())
+        {
+            bool moved = false;
+            for (int b = 0; b < 3; ++b)
+            {
+                const float v = read (b);
+                moved = moved || std::abs (v - shownBands[(size_t) b]) > 0.05f;
+                shownBands[(size_t) b] = v;
+            }
+            if (moved) askRepaint();
+            return;
+        }
+        const float v = juce::jmax (0.f, read (-1));
+        bool any = v > 0.05f;
+        for (float h : history) any = any || h > 0.05f;
+        std::copy (history.begin() + 1, history.end(), history.begin());
+        history.back() = v;
+        if (any) askRepaint();   // something on screen scrolls; a flat line stays as it is
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto r = getLocalBounds().toFloat();
+        rbox (g, r, col::field, col::line, 3.f);
+        if (ottShown())
+        {
+            const char* names[] { "Low", "Mid", "High" };
+            const float w = (r.getWidth() - 8.f) / 3.f;
+            for (int b = 0; b < 3; ++b)
+            {
+                const juce::Rectangle<float> p (r.getX() + (w + 4.f) * (float) b, r.getY(), w, r.getHeight());
+                if (b > 0)
+                {
+                    g.setColour (col::line);
+                    g.fillRect (p.getX() - 2.5f, r.getY() + 1.f, 1.f, r.getHeight() - 2.f);
+                }
+                const float cy = p.getCentreY(), half = p.getHeight() * 0.5f - 3.f;
+                g.setColour (col::faint.withAlpha (0.5f));
+                g.fillRect (p.getX() + 6.f, cy, p.getWidth() - 12.f, 1.f);
+                const float db = ui::animations ? shownBands[(size_t) b] : 0.f;
+                const float h = half * juce::jlimit (-1.f, 1.f, db / 24.f);
+                if (std::abs (h) >= 0.5f)
+                {
+                    g.setColour (col::accent.withAlpha (0.6f));
+                    g.fillRect (juce::Rectangle<float> (p.getX() + 10.f, h > 0.f ? cy - h : cy, p.getWidth() - 20.f, std::abs (h)));
+                }
+                drawLabel (g, names[b], p.withTrimmedLeft (5.f).withHeight (13.f).toNearestInt(), col::dim, 9.f);
+                drawLabel (g, dbText (db), p.withTrimmedRight (5.f).withTrimmedTop (p.getHeight() - 13.f).toNearestInt(),
+                           col::soft, 9.f, juce::Justification::centredRight);
+            }
+            return;
+        }
+        g.setColour (col::faint.withAlpha (0.5f));
+        for (int i = 1; i < 3; ++i) g.fillRect (r.getX() + 1.f, r.getY() + r.getHeight() * (float) i / 3.f, r.getWidth() - 2.f, 1.f);
+        const float top = r.getY() + 2.f, h = r.getHeight() - 4.f;
+        const float x0 = r.getX() + 2.f, dx = (r.getWidth() - 4.f) / (float) (history.size() - 1);
+        juce::Path line;
+        for (size_t i = 0; i < history.size(); ++i)
+        {
+            const float v = ui::animations ? history[i] : 0.f;
+            const float y = top + h * juce::jlimit (0.f, 1.f, v / 24.f);
+            if (i == 0) line.startNewSubPath (x0, y); else line.lineTo (x0 + dx * (float) i, y);
+        }
+        auto area = line;
+        area.lineTo (x0 + dx * (float) (history.size() - 1), top);
+        area.lineTo (x0, top);
+        area.closeSubPath();
+        g.setColour (col::accent.withAlpha (0.14f));
+        g.fillPath (area);
+        g.setColour (col::accent);
+        g.strokePath (line, juce::PathStrokeType (1.5f));
+        const auto text = r.reduced (6.f, 2.f).withTrimmedTop (r.getHeight() - 17.f).toNearestInt();
+        drawLabel (g, "Gain reduction", text, col::soft, 9.f);
+        drawLabel (g, dbText (ui::animations ? -history.back() : 0.f), text, col::soft, 9.f, juce::Justification::centredRight);
+    }
+};
+
 // Distortion: the transfer curve of the mode at the current Drive (Bitcrush: the staircase of its Bits),
 // with the straight line dotted behind it; or, on the Tone tab, the tone filter's response.
 struct DistortionGraph : SlotGraph
@@ -594,11 +698,12 @@ struct FxSlotView : juce::Component
     DistortionGraph shape;
     ImpulseList impulses;
     FilterGraph filter;
+    DynamicsGraph dynamics;
     bool picking = false;
 
     static constexpr int kHeadY = 7, kHeadH = 20;
 
-    FxSlotView (Context& c, int& chainRef, int index) : ctx (c), chain (chainRef), slot (index), curve (c), range (c), shape (c), impulses (c), filter (c)
+    FxSlotView (Context& c, int& chainRef, int index) : ctx (c), chain (chainRef), slot (index), curve (c), range (c), shape (c), impulses (c), filter (c), dynamics (c)
     {
         power.look = Btn::Look::bare;
         power.icon = [this] (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour)
@@ -743,6 +848,7 @@ struct FxSlotView : juce::Component
         addChildComponent (shape);
         addChildComponent (impulses);
         addChildComponent (filter);
+        addChildComponent (dynamics);
     }
 
     const cs::FxSlot& fx() const { return ctx.view.chains[(size_t) chain].slots[(size_t) slot]; }
@@ -928,7 +1034,7 @@ struct FxSlotView : juce::Component
         bend.setVisible (has && shaper);
         bend.setBounds (13 + cell * n, 106, cell, 47);
         updateBend();
-        for (SlotGraph* graph : { (SlotGraph*) &range, (SlotGraph*) &shape, (SlotGraph*) &impulses, (SlotGraph*) &filter })
+        for (SlotGraph* graph : { (SlotGraph*) &range, (SlotGraph*) &shape, (SlotGraph*) &impulses, (SlotGraph*) &filter, (SlotGraph*) &dynamics })
         {
             graph->chain = chain;
             graph->slot = slot;
@@ -949,6 +1055,8 @@ struct FxSlotView : juce::Component
         if (impulses.isVisible()) impulses.reveal();
         filter.setVisible (f.type == cs::FxType::Filter);
         filter.repaint();
+        dynamics.setVisible (f.type == cs::FxType::Dynamics);
+        dynamics.repaint();
         for (auto* graph : { (juce::Component*) &range, (juce::Component*) &shape, (juce::Component*) &impulses }) graph->repaint();
         for (auto* b : { &power, &title, &modePrev, &modeName, &modeNext, &button, &close }) b->repaint();
         repaint();
@@ -1002,6 +1110,7 @@ struct FxSlotView : juce::Component
         shape.setBounds (graphArea());
         impulses.setBounds (147, 99, 118, ImpulseList::kRows * ImpulseList::kRowH);
         filter.setBounds (graphArea());
+        dynamics.setBounds (graphArea());
         for (int i = 0; i < (int) picks.size(); ++i)
             picks[(size_t) i].setBounds (10 + 132 * (i % 2), 40 + 31 * (i / 2), 126, 25);
         refresh();
@@ -1093,6 +1202,7 @@ struct EffectsView : juce::Component, juce::DragAndDropTarget
         {
             if (s->curve.isVisible()) s->curve.tick();
             if (s->filter.isVisible()) s->filter.tick();
+            if (s->dynamics.isVisible()) s->dynamics.tick();
         }
     }
 
