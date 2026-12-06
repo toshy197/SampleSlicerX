@@ -1,0 +1,83 @@
+{
+  "comment": "Pictures of the manual. src: a ChopShopUiTest snapshot (SSX_SHOT_THEME='Fuji morning', SSX_SHOT_SCALE=2). crop and callouts [n, x, y] are in window points (1280 x 760). srcScale: pixels a point of src when it is not 2.",
+  "scale": 2,
+  "badge": 18,
+  "images": [
+    { "name": "signal-flow", "html": "tools/signal-flow.html", "size": [760, 250] },
+
+    { "name": "interface-main", "badge": 26, "src": "08_sequence_three_loops.png",
+      "callouts": [[1, 330, 30], [2, 95, 139], [3, 475, 120], [4, 975, 410], [5, 380, 546], [6, 430, 738]] },
+    { "name": "interface-loop-settings", "badge": 26, "src": "09_loop_transient.png",
+      "callouts": [[1, 230, 150], [2, 650, 113], [3, 300, 600], [4, 680, 579]] },
+
+    { "name": "topbar", "badge": 26, "src": "08_sequence_three_loops.png", "crop": [0, 0, 1280, 118],
+      "callouts": [[1, 9, 31], [2, 186, 54], [3, 217, 54], [4, 423, 24], [5, 603, 11], [6, 862, 24], [7, 462, 62],
+                   [8, 820, 62], [9, 568, 86], [10, 818, 88], [11, 1086, 12], [12, 1152, 54], [13, 1214, 54]] },
+
+    { "name": "library", "badge": 26, "src": "03_library.png", "crop": [120, 95, 1040, 570],
+      "callouts": [[1, 344, 121], [2, 738, 121], [3, 848, 121], [4, 1090, 122], [5, 142, 188], [6, 334, 223],
+                   [7, 420, 196], [8, 710, 196], [9, 1039, 223], [10, 1068, 627]] },
+
+    { "name": "circles", "src": "08a_hover_slice.png", "crop": [330, 100, 520, 410],
+      "callouts": [[1, 480, 345], [2, 662, 168], [3, 640, 397], [4, 548, 262], [5, 534, 300], [6, 355, 385]] },
+
+    { "name": "loop-panel", "src": "09_loop_transient.png", "crop": [644, 109, 522, 457],
+      "callouts": [[1, 660, 122], [2, 983, 126], [3, 1040, 122], [4, 1100, 124], [5, 1146, 124], [6, 656, 170],
+                   [7, 925, 158], [8, 725, 212], [9, 1062, 235], [10, 655, 274], [11, 810, 311], [12, 1050, 340],
+                   [13, 760, 417], [14, 760, 481], [15, 656, 546]] },
+    { "name": "slice-transient", "src": "09_loop_transient.png", "crop": [650, 330, 512, 132] },
+    { "name": "slice-fixed", "src": "10_loop_fixed.png", "crop": [650, 330, 512, 132] },
+    { "name": "slice-grid", "src": "11_loop_grid.png", "crop": [650, 330, 512, 132] },
+
+    { "name": "slice-strip", "badge": 26, "src": "11a_slice_start.png", "crop": [0, 566, 1280, 150],
+      "callouts": [[1, 255, 600], [2, 890, 600], [3, 27, 630], [4, 302, 632], [5, 186, 640], [6, 700, 690],
+                   [7, 620, 704], [8, 675, 577]] },
+
+    { "name": "macros", "src": "08_sequence_three_loops.png", "crop": [960, 392, 312, 128],
+      "callouts": [[1, 990, 432], [2, 1047, 432], [3, 1102, 432], [4, 1158, 432], [5, 1214, 432], [6, 1228, 405]] },
+    { "name": "scale", "src": "06_scales.png", "crop": [880, 172, 392, 327],
+      "callouts": [[1, 1146, 190], [2, 1181, 190], [3, 900, 234], [4, 968, 375], [5, 900, 393]] },
+
+    { "name": "sequence", "badge": 26, "src": "08_sequence_three_loops.png", "crop": [0, 520, 1280, 196],
+      "callouts": [[1, 9, 546], [2, 9, 615], [3, 495, 580], [4, 700, 663], [5, 205, 690], [6, 222, 672], [7, 1218, 688]] },
+    { "name": "sequence-toolbar", "badge": 26, "src": "08_sequence_three_loops.png", "crop": [0, 512, 1280, 56],
+      "callouts": [[1, 30, 524], [2, 202, 524], [3, 248, 524], [4, 520, 524], [5, 650, 524], [6, 744, 524],
+                   [7, 806, 524], [8, 861, 524], [9, 937, 524], [10, 1000, 524], [11, 1035, 524], [12, 1080, 524]] },
+    { "name": "cell", "src": "08_sequence_three_loops.png", "crop": [8, 566, 340, 104],
+      "callouts": [[1, 60, 652], [2, 125, 580], [3, 250, 612], [4, 198, 588], [5, 338, 664], [6, 300, 630]] },
+    { "name": "cell-bar", "src": "08_sequence_three_loops.png", "crop": [220, 664, 590, 48],
+      "callouts": [[1, 252, 672], [2, 308, 672], [3, 368, 672], [4, 432, 672], [5, 495, 672], [6, 557, 672],
+                   [7, 624, 672], [8, 668, 672], [9, 712, 672], [10, 756, 672]] },
+    { "name": "patterns-rhythms", "src": "04_presets.png", "crop": [8, 92, 432, 428],
+      "callouts": [[1, 250, 108], [2, 430, 104], [3, 28, 150], [4, 28, 192], [5, 85, 243], [6, 160, 314]] },
+    { "name": "patterns-slices", "src": "04a_presets_slices.png", "crop": [8, 92, 432, 428] },
+    { "name": "rnd-clear", "src": "05_rnd_clear.png", "crop": [922, 152, 350, 352] },
+
+    { "name": "keyboard", "badge": 26, "src": "12_keyboard.png", "crop": [0, 512, 1280, 204],
+      "callouts": [[1, 14, 526], [2, 167, 526], [3, 288, 540], [4, 1072, 527], [5, 9, 571], [6, 600, 560], [7, 700, 610]] },
+
+    { "name": "effects", "badge": 26, "src": "13_effects_master.png", "crop": [0, 520, 1280, 196],
+      "callouts": [[1, 10, 532], [2, 44, 630], [3, 122, 532], [4, 1070, 600]] },
+    { "name": "effect-card", "src": "13c_card_Filter_Sine_LFO.png", "crop": [-14, -14, 306, 204],
+      "callouts": [[1, 17, -4], [2, 48, -4], [3, 83, -4], [4, 135, -4], [5, 215, -4], [6, 260, -4], [7, -4, 58],
+                   [8, 90, 90], [9, -4, 120]] },
+    { "name": "fx-delay", "src": "13c_card_Delay_Tape.png", "crop": [0, 0, 278, 176] },
+    { "name": "fx-reverb", "src": "13c_card_Reverb_Convolve.png", "crop": [0, 0, 278, 176] },
+    { "name": "fx-dynamics", "src": "13c_card_Dynamics_OTT.png", "crop": [0, 0, 278, 176] },
+    { "name": "fx-distortion", "src": "13c_card_Distortion_Soft_Clip.png", "crop": [0, 0, 278, 176] },
+    { "name": "fx-filter", "src": "13c_card_Filter_Sine_LFO.png", "crop": [0, 0, 278, 176] },
+    { "name": "fx-glitch", "src": "13c_card_Glitch_Glitch.png", "crop": [0, 0, 278, 176] },
+    { "name": "fx-grains", "src": "13c_card_Grains_Grains.png", "crop": [0, 0, 278, 176] },
+    { "name": "fx-shaper", "src": "13c_card_Shaper_Trance.png", "crop": [0, 0, 278, 176] },
+
+    { "name": "guide", "src": "07_guide.png", "crop": [1033, 46, 235, 420],
+      "callouts": [[1, 1150, 108], [2, 1104, 381], [3, 1090, 425], [4, 1222, 72]] },
+    { "name": "settings-display", "src": "01a_settings.png", "crop": [8, 46, 376, 316] },
+    { "name": "settings-theme", "src": "01b_settings_theme.png", "crop": [8, 46, 376, 316] },
+    { "name": "themes", "grid": { "cols": 4, "width": 300, "srcScale": 1, "srcs": [
+        ["17_theme_00_original.png", "Original"], ["17_theme_01_akane.png", "Akane"], ["17_theme_02_kyoto_dusk.png", "Kyoto dusk"],
+        ["17_theme_03_moss_light.png", "Moss light"], ["17_theme_04_aurora_field.png", "Aurora field"], ["17_theme_05_low_tide.png", "Low tide"],
+        ["17_theme_06_fuji_morning.png", "Fuji morning"], ["17_theme_07_shrine_gate.png", "Shrine gate"], ["17_theme_08_riso_halftone.png", "Riso halftone"],
+        ["17_theme_09_halftone_cyan.png", "Halftone cyan"], ["17_theme_10_night_halftone.png", "Night halftone"] ] } }
+  ]
+}

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+/*FONTS*/
+html, body { margin: 0; background: #fff; }
+svg { display: block; width: 100vw; height: 100vh; font-family: Inter, sans-serif; font-weight: 700; }
+.box { fill: #f4eae2; stroke: #5e6e95; stroke-width: 1.4; }
+.hot { fill: #3e5079; stroke: #3e5079; }
+.dim { fill: #fff; stroke: #c0b7be; stroke-dasharray: 4 3; }
+text { font-size: 12px; fill: #2b3855; text-anchor: middle; dominant-baseline: central; }
+.hot + text { fill: #fff; }
+.note { font-size: 10px; font-weight: 400; fill: #5e6e95; }
+.wire { fill: none; stroke: #5e6e95; stroke-width: 1.6; marker-end: url(#a); }
+.send { fill: none; stroke: #c8654c; stroke-width: 1.6; stroke-dasharray: 5 3; marker-end: url(#b); }
+</style></head><body>
+<svg viewBox="0 0 760 250">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5e6e95"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c8654c"/></marker>
+  </defs>
+
+  <!-- sources -->
+  <rect class="box" x="10" y="95" width="110" height="40" rx="6"/><text x="65" y="115">Sequence cells</text>
+  <rect class="box" x="10" y="185" width="110" height="40" rx="6"/><text x="65" y="205">MIDI notes</text>
+
+  <!-- dry sum -->
+  <rect class="box" x="200" y="95" width="80" height="40" rx="6"/><text x="240" y="115">Dry</text>
+  <path class="wire" d="M120 115 H198"/>
+
+  <!-- buses -->
+  <rect class="box" x="200" y="15" width="80" height="34" rx="6"/><text x="240" y="32">Bus 1</text>
+  <rect class="box" x="300" y="15" width="70" height="34" rx="6"/><text x="335" y="32">Level</text>
+  <rect class="box" x="200" y="55" width="80" height="34" rx="6"/><text x="240" y="72">Bus 2</text>
+  <rect class="box" x="300" y="55" width="70" height="34" rx="6"/><text x="335" y="72">Level</text>
+  <path class="send" d="M150 115 V32 H198"/>
+  <path class="send" d="M150 115 V72 H198"/>
+  <text class="note" x="160" y="8">BUS 1 / BUS 2 sends (per cell)</text>
+  <path class="wire" d="M280 32 H298"/>
+  <path class="wire" d="M280 72 H298"/>
+
+  <!-- sum -->
+  <circle class="box" cx="410" cy="115" r="16"/><text x="410" y="115">+</text>
+  <path class="wire" d="M370 32 H410 V97"/>
+  <path class="wire" d="M370 72 H392 V100"/>
+  <path class="wire" d="M280 115 H392"/>
+  <path class="wire" d="M120 205 H410 V133"/>
+  <text class="note" x="270" y="218">MIDI notes skip the buses</text>
+
+  <!-- master, duck, guide, out -->
+  <rect class="hot" x="446" y="95" width="80" height="40" rx="6"/><text x="486" y="115">Master</text>
+  <path class="wire" d="M426 115 H444"/>
+  <rect class="box" x="546" y="95" width="60" height="40" rx="6"/><text x="576" y="115">Duck</text>
+  <path class="wire" d="M526 115 H544"/>
+  <circle class="box" cx="636" cy="115" r="16"/><text x="636" y="115">+</text>
+  <path class="wire" d="M606 115 H618"/>
+  <rect class="dim" x="586" y="175" width="100" height="40" rx="6"/><text x="636" y="195">Guide drums</text>
+  <path class="wire" d="M636 175 V133"/>
+  <path class="wire" d="M600 175 Q576 160 576 137" style="stroke-dasharray:2 3"/>
+  <text class="note" x="545" y="160">kick ducks</text>
+  <rect class="hot" x="672" y="95" width="78" height="40" rx="6"/><text x="711" y="115">Out</text>
+  <path class="wire" d="M652 115 H670"/>
+</svg>
+</body></html>

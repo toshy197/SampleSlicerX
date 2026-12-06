@@ -42,10 +42,17 @@ static void drop (juce::DragAndDropTarget& target, const juce::var& what, juce::
     target.itemDropped ({ what, nullptr, at });
 }
 
+// For the user manual: SSX_SHOT_THEME draws the snapshots in that theme (the checks keep theirs),
+// SSX_SHOT_SCALE at that many pixels a point (2 for print)
 static void snapshot (ChopShopEditor& editor, const char* name)
 {
     if (shots == File()) return;
-    const auto image = editor.createComponentSnapshot (editor.getLocalBounds());
+    const auto theme = juce::SystemStats::getEnvironmentVariable ("SSX_SHOT_THEME", {});
+    const float scale = juce::jlimit (1.f, 4.f, juce::SystemStats::getEnvironmentVariable ("SSX_SHOT_SCALE", "1").getFloatValue());
+    const auto kept = ui::activeTheme.name;
+    if (theme.isNotEmpty()) editor.setTheme (theme);
+    const auto image = editor.createComponentSnapshot (editor.getLocalBounds(), true, scale);
+    if (theme.isNotEmpty()) editor.setTheme (kept);
     const auto file = shots.getChildFile (juce::String (name) + ".png");
     file.deleteFile();
     juce::FileOutputStream out (file);
@@ -1155,6 +1162,14 @@ int main (int argc, char** argv)
         CHECK (view.loops[0].starts.size() == 16, "apply slicing");
         click (panel.modes[3]);
         snapshot (*editor, "11_loop_grid");
+        if (shots != File())   // the other two modes, for the manual; back on Grid after
+        {
+            click (panel.modes[1]);
+            snapshot (*editor, "11c_loop_rms");
+            click (panel.modes[4]);
+            snapshot (*editor, "11d_loop_oneshot");
+            click (panel.modes[3]);
+        }
         click (panel.mute);
         CHECK (view.loops[0].mute, "mute");
         click (panel.mute);
@@ -1657,6 +1672,21 @@ int main (int argc, char** argv)
                     }
                     writeImage (sheet, juce::String ("13b_effect_cards_") + juce::String (theme).replaceCharacter (' ', '_'));
                 }
+            // for the user manual: each card alone, in the manual's theme and scale
+            if (const auto theme = juce::SystemStats::getEnvironmentVariable ("SSX_SHOT_THEME", {}); shots != File() && theme.isNotEmpty())
+            {
+                editor->setTheme (theme);
+                const float scale = juce::jlimit (1.f, 4.f, juce::SystemStats::getEnvironmentVariable ("SSX_SHOT_SCALE", "1").getFloatValue());
+                for (auto t : { FxType::Delay, FxType::Reverb, FxType::Distortion, FxType::Filter, FxType::Dynamics, FxType::Glitch,
+                                FxType::Grains, FxType::Shaper })
+                    for (int m = 0; m < fxModeCount (t); ++m)
+                    {
+                        card.chooseType (t);
+                        card.chooseMode (m);
+                        writeImage (card.createComponentSnapshot (card.getLocalBounds(), true, scale),
+                                    juce::String ("13c_card_") + fxName (t) + "_" + juce::String (fxInfo (t, m).name).replaceCharacter (' ', '_'));
+                    }
+            }
             editor->setTheme ("Original");
             card.chooseType (FxType::None);
         }

@@ -6,6 +6,8 @@ Load up to four loops. SampleSlicerX slices them, stretches them to the host tem
 
 No third-party samples are included. Everything you hear comes from your own files, apart from the built-in synthesised guide drums.
 
+
+Every control, gesture and setting is explained in the **[User Manual](docs/manual/SampleSlicerX-Manual.md)**.
 ## Features
 
 **Loops**
@@ -29,7 +31,7 @@ No third-party samples are included. Everything you hear comes from your own fil
 - Double-click inside a cell to cut it on the nearest grid line. The second part keeps the slice and plays on from where the first part stops, so a cut alone does not change the sound. Each part can then be shuffled, pitched, gated or moved on its own. The loop's slices are not touched.
 - Each cell shows the audio it really plays: from its place in the slice, for as long as the cell lasts. When the slice is shorter than the cell, the rest of the cell stays empty.
 - The selected cell has a <> tab at the top. Drag it to slide the audio under the cell (it can reach into the slices before and after), Alt-drag to slide every cell together, Ctrl-drag to move the slice to another cell. Double-click it to put the audio back.
-- Length 1–8 bars (the bars box: more bars repeat the pattern), grid 1/4, 1/8, 1/8T, 1/16, 1/16T or 1/32, time signature 1–16 / 1, 2, 4, 8 or 16, swing, and *Lock len*.
+- Length 1–8 bars (the bars box: more bars repeat the pattern), grid 1/4, 1/8, 1/8T, 1/16, 1/16T or 1/32, time signature 1–16 / 1, 2, 4, 8 or 16, swing, and *Lock* (Randomize keeps the number of bars).
 - ÷2 plays the whole sequence at double speed, ×2 at half speed. ÷2 makes the grid finer when a cell has an odd length.
 - The shift arrows have two modes. *Grid* moves the whole sequence one step. *Slice* keeps the rhythm and moves the sounds one cell along.
 - Each cell has a slice, gate, repeats (1–8), fade in and out with curves, gain, pitch, and sends to bus 1 and bus 2.
@@ -88,7 +90,7 @@ The `...` button next to the macros opens the Rnd Pitch settings:
 - The *MIDI only* button under *Slices* keeps the sequence silent while the DAW (or *Play*) runs, so slices played from a MIDI clip do not double up with it. It is a plugin parameter, saved with the DAW project. *Drag Audio to DAW* still renders the sequence.
 
 **Interface**
-- Laid out from the design file: a loop column on the left (name, tempo, key, slice count, *+ Add loop*, loop count), the circles in a corner frame, the five Performance knobs, and the sequence below.
+- Laid out from the design file: a loop column on the left (name, tempo, key, slice count, loop count), an *Add a sample* circle beside the circles, the circles in a corner frame, the five Performance knobs, and the sequence below.
 - The sliders button right of the length lock shows or hides the grid settings (Swing through the lock), to keep the bar tidy.
 - The selected cell has its fade and gate handles and a bar with bus sends, pitch, repeats, gate, gain, lock, shuffle, copy and delete.
 - Icons are the design file's SVG exports (`Resources/icons`). Titles (17 pt and up) are in Pixelify Sans, every other text in Departure Mono, tooltips in Inter; the SampleSlicerX wordmark in the footer is in Departure Mono. All are built into the plugin; their licences are in the VST3 bundle's `Contents/Resources` folder.
@@ -98,7 +100,7 @@ The `...` button next to the macros opens the Rnd Pitch settings:
 - *Drag Audio to DAW* renders the sequence with effects to a 32-bit float WAV, plus a 2 s tail, so a mix above 0 dBFS is not clipped. Right-click it to choose 1, 2, 4 or 8 passes. It starts at the pass the DAW's play head is on (or where *Play* is), so Chance, Nudge, Rnd Pitch, Glitch and Grains choose what played there.
 - The plugin state saves the loops inside the DAW project as 24-bit FLAC, along with everything else. Loops louder than 0 dBFS keep their level.
 - Undo / redo, 60 steps. One press of *Samples* is one step.
-- *Settings* (the gear beside Drag Audio), in three tabs: *Display* (interface size 50–300 %, and *Animations*, the live displays in Effects), *Theme* (eleven colour themes, four of them light; three draw a still halftone dot pattern behind the circles; Fuji morning until you pick one, Original is the design file's) and *About* (the version). Kept for every project; the tab you used last opens next time. The window corner also resizes the interface.
+- *Settings* (the gear beside Drag Audio), in three tabs: *Display* (interface size 50–300 %, and *Animations*, the live displays in Effects), *Theme* (eleven colour themes, four of them light; three draw a still halftone dot pattern behind the circles; Fuji morning until you pick one, Original is the design file's) and *About* (the version). Kept for every project; the tab you used last opens again while the plugin stays loaded. The window corner also resizes the interface.
 - Space starts and stops the sequence while the DAW is stopped. While the DAW plays, Space is left to the DAW.
 
 ## Gestures that are not visible on screen
@@ -163,6 +165,7 @@ Six headless test programs live in `Tests/`: Core, Project, Player, Fx, Processo
 
 | File | What it holds |
 |---|---|
+| [docs/manual/](docs/manual/SampleSlicerX-Manual.md) | The user manual, and the script that turns it into a PDF (`build-manual.ps1`) |
 | [docs/decisions.md](docs/decisions.md) | Our own decisions, where the spec and the design said nothing. Read this if something behaves differently from what you expect. |
 | [docs/status.md](docs/status.md) | What has been checked, what has not, and what is not implemented |
 | [docs/architecture.md](docs/architecture.md) | Source files, threads, signal flow, parameters |
