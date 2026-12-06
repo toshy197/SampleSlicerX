@@ -46,6 +46,7 @@ namespace dynp { enum { style, compress, up, down, makeup, clip, autoGain, mix, 
 namespace ottp { enum { depth, time }; }   // OTT's first two knobs; the rest as dynp
 namespace filterp { enum { cutoff, res, morph, env, decay, rate, lfo, mix, sync }; }  // 1.9: Mix stays at 100 %, hidden
 namespace glitchp { enum { stutter, drop, reverse, octave, rate, mix = 7, sync = 8 }; }   // 1.10: one mode, Sync a button
+namespace grainp { enum { rate, rateRnd, size, sizeRnd, pitch, octave, feedback, mix, sync, duck, time }; }   // 1.10
 
 // The transfer curve of a Distortion mode at a Drive knob value, x in -1..1 (before the DC filter).
 // Bitcrush (mode 5): the staircase of the Bits knob value.
@@ -68,6 +69,12 @@ int fxSeed (int chain, int slot) noexcept;
 // 1-16 a second off); event `index` stutters (1), drops (2), reverses (3), shifts an octave (4) or passes (0).
 int glitchPeriod (const FxSlot&, double sampleRate, double bpm) noexcept;
 int glitchAction (const FxSlot&, int64_t index, int64_t seed) noexcept;
+
+// Grains' schedule: one grain in each grainInterval-long slot of the song timeline, placed in its slot by
+// Rate's Rnd. `start` is the song position it starts at, `length` in samples, `semis` its pitch.
+struct GrainEvent { int64_t start = 0; int length = 64; float semis = 0.f; };
+double grainInterval (const FxSlot&, double sampleRate, double bpm) noexcept;
+GrainEvent grainAt (const FxSlot&, int64_t gridSlot, int64_t seed, double interval, double sampleRate) noexcept;
 
 // Convolve's impulse responses (synthesised; the names are ours). The knob stores index / 5.
 const char* impulseName (int index);

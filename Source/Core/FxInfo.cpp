@@ -120,17 +120,18 @@ std::vector<FxModeInfo> glitchModes()
 std::vector<FxModeInfo> grainModes()
 {
     const std::array<FxParamInfo, kFxParams> p {{
-        { "Spawn", 0.2f, U::division },
-        { "Spawn Rnd", 0.2f, U::percent },
+        { "Rate", 0.2f, U::division },                 // Sync off: grains a second, see fxParam
+        { "Rnd", 0.2f, U::percent },                   // where in its slot a grain starts
         { "Size", 0.35f, U::ms, 10.f, 400.f },
-        { "Size Rnd", 0.2f, U::percent },
+        { "Rnd", 0.2f, U::percent },                   // how much the size varies
         { "Pitch", 0.5f, U::semis, -12.f, 12.f },
-        { "Rnd Octave", 0.2f, U::percent },
+        { "Oct", 0.2f, U::percent },                   // the chance of an octave up or down
         { "Feedback", 0.2f, U::percent, 0.f, 90.f },
-        { "Mix", 0.5f, U::percent } }};
-    auto free = p;                                     // Free reads the knob as grains a second, fewer to the right
-    free[0] = { "Spawn", 0.2f, U::hz, 60.f, 2.f };
-    return { { "Free", free }, { "Sync", p } };
+        { "Mix", 0.5f, U::percent },
+        { "Sync", 1.0f, U::toggle },
+        { "Duck", 0.0f, U::percent },
+        { "Time", 0.588f, U::msExpo, 10.f, 1000.f } }};   // 0.588: 150 ms, the reach before 1.10
+    return { { "Grains", p } };                        // 1.10: Free and Sync became the Sync button
 }
 
 std::vector<FxModeInfo> shaperModes()
@@ -220,7 +221,8 @@ static juce::String valueText (const FxParamInfo& i, float v)
         case FxUnit::msExpo:
         {
             const float ms = i.lo * std::pow (i.hi / i.lo, v);
-            return juce::String (ms, ms < 10.f ? 1 : 0) + " ms";
+            // juce::String (x, 0) prints every decimal: round to whole ms from 10 ms up
+            return ms < 9.95f ? juce::String (ms, 1) + " ms" : juce::String (juce::roundToInt (ms)) + " ms";
         }
         case FxUnit::rate:
         {
@@ -255,6 +257,8 @@ const FxParamInfo& fxParam (const FxSlot& s, int index)
     if (s.type == FxType::Filter && index == filterp::rate && s.p[filterp::sync] < 0.5f) return freeRate;
     static const FxParamInfo glitchRate { "Rate", 0.45f, U::hz, 1.f, 16.f };
     if (s.type == FxType::Glitch && index == glitchp::rate && s.p[glitchp::sync] < 0.5f) return glitchRate;
+    static const FxParamInfo grainRate { "Rate", 0.2f, U::hz, 60.f, 2.f };
+    if (s.type == FxType::Grains && index == grainp::rate && s.p[grainp::sync] < 0.5f) return grainRate;
     return fxInfo (s.type, s.mode).params[(size_t) juce::jlimit (0, kFxParams - 1, index)];
 }
 

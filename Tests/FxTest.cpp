@@ -528,9 +528,10 @@ static void testGrainsFollowPosition()
         for (int i = 0; i < total; ++i)
             input.setSample (c, i, 0.3f * (rng.nextFloat() * 2.f - 1.f));
 
-    for (int mode = 0; mode < fxModeCount (FxType::Grains); ++mode)
+    for (int mode = 0; mode < 2; ++mode)   // Sync off, on
     {
-        auto slot = defaultSlot (FxType::Grains, mode);
+        auto slot = defaultSlot (FxType::Grains);
+        slot.p[grainp::sync] = (float) mode;
         slot.p[1] = 0.6f;                 // spawn jitter
         slot.p[6] = 0.f;                  // no feedback: the history is only the input
         slot.p[kMixParam] = 1.f;
@@ -624,6 +625,113 @@ static void testDisplayPosition()
     CHECK (fxSeed (1, 2) == kFxSlots + 2, "the seed of a slot is its place in the rack");
 }
 
+// Grains, 1.10: one mode; Rate, Rnd, Size, Rnd, Pitch, Oct, Feedback, Mix, Sync, Duck, Time.
+static void testGrainsParams()
+{
+    auto g = defaultSlot (FxType::Grains);
+    const char* want[] { "Rate", "Rnd", "Size", "Rnd", "Pitch", "Oct", "Feedback", "Mix", "Sync", "Duck", "Time" };
+    bool names = fxModeCount (FxType::Grains) == 1;
+    for (int i = 0; i < 11; ++i)
+        names = names && fxParam (g, i).name != nullptr && juce::String (fxParam (g, i).name) == want[i];
+    CHECK (names, "grains: one mode and the original's knobs");
+    CHECK (g.p[grainp::sync] == 1.f && g.p[grainp::duck] == 0.f && fxValueText (g, grainp::time, 0.588f) == "150 ms"
+               && fxValueText (g, grainp::time, 0.f) == "10 ms" && fxValueText (g, grainp::time, 1.f) == "1000 ms",
+           "grains: Sync on, Duck 0, Time 10-1000 ms");
+    CHECK (fxValueText (g, grainp::rate, 0.f) == "1/32", "grains: Sync rate as a note value");
+    g.p[grainp::sync] = 0.f;
+    CHECK (fxValueText (g, grainp::rate, 0.f) == "60 Hz" && fxValueText (g, grainp::rate, 1.f) == "2 Hz",
+           "grains: Sync off, rate in grains a second");
+}
+
+static FxSlot quietGrains()   // one pitch, no feedback, all wet
+{
+    auto g = defaultSlot (FxType::Grains);
+    g.p[grainp::pitch] = 0.5f;
+    g.p[grainp::octave] = 0.f;
+    g.p[grainp::feedback] = 0.f;
+    g.p[grainp::sizeRnd] = 0.f;
+    g.p[grainp::mix] = 1.f;
+    return g;
+}
+
+// Time: how far back a grain may start reading. A burst at the start is out of reach of a 10 ms Time a
+// moment later, and within reach of a 1000 ms one.
+static void testGrainsTime()
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    double late[2] {};
+    for (int k = 0; k < 2; ++k)
+    {
+        FxProcessor fx;
+        fx.prepare (kTestSr, irs, 3);
+        auto g = quietGrains();
+        g.p[grainp::sync] = 0.f;
+        g.p[grainp::rate] = 0.f;          // 60 grains a second
+        g.p[grainp::size] = 0.1f;
+        g.p[grainp::time] = k == 0 ? 0.f : 1.f;
+        const int total = (int) kTestSr;
+        Buffer b (2, total);
+        b.clear();
+        for (int i = 0; i < (int) (0.1 * kTestSr); ++i) b.setSample (0, i, 0.8f), b.setSample (1, i, 0.8f);
+        runSlot (fx, g, b);
+        for (int i = (int) (0.2 * kTestSr); i < total; ++i) late[k] += std::abs (b.getSample (0, i));
+    }
+    CHECK (late[0] == 0.0 && late[1] > 0.01, "grains: Time sets how far back the grains reach");
+}
+
+// Duck: a loud dry signal pushes the grains down.
+static void testGrainsDuck()
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    double rms[2] {};
+    for (int k = 0; k < 2; ++k)
+    {
+        FxProcessor fx;
+        fx.prepare (kTestSr, irs, 3);
+        auto g = quietGrains();
+        g.p[grainp::duck] = (float) k;
+        const int total = (int) kTestSr;
+        Buffer b (2, total);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < total; ++i) b.setSample (c, i, 0.5f * (float) std::sin (kTwoPi * 200.0 * i / kTestSr));
+        runSlot (fx, g, b);
+        for (int i = total / 2; i < total; ++i) rms[k] += (double) b.getSample (0, i) * b.getSample (0, i);
+    }
+    CHECK (rms[0] > 0.0 && rms[1] < rms[0] * 0.25, "grains: Duck 100 % lowers the grains under a loud input");
+}
+
+// The shared schedule is where the audio spawns: a grain reading a steady input starts at its start + 1.
+static void testGrainSchedule()
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    FxProcessor fx;
+    fx.prepare (kTestSr, irs, 5);
+    auto g = quietGrains();
+    g.p[grainp::rate] = 8.f / 11.f;       // 1/4: one grain every 0.5 s at 120 BPM
+    g.p[grainp::rateRnd] = 0.7f;
+    g.p[grainp::size] = 0.f;              // 10 ms: grains never overlap
+    const int total = (int) (5 * kTestSr);
+    Buffer b (2, total);
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < total; ++i) b.setSample (c, i, 1.f);
+    runSlot (fx, g, b);
+    const double interval = grainInterval (g, kTestSr, 120.0);
+    int right = 0, moved = 0;
+    for (int64_t slot = 1; slot < 8; ++slot)
+    {
+        const auto e = grainAt (g, slot, 5, interval, kTestSr);
+        const bool starts = b.getSample (0, (int) e.start) == 0.f && b.getSample (0, (int) e.start + 1) != 0.f
+                         && b.getSample (0, (int) e.start - 1) == 0.f;
+        right += starts ? 1 : 0;
+        moved += e.start != (int64_t) std::ceil ((double) slot * interval) ? 1 : 0;
+        CHECK (e.length >= 64 && e.semis == 0.f, "grains: a grain's length and pitch");
+    }
+    CHECK (std::abs (interval - 0.5 * kTestSr) < 1.0 && right == 7 && moved > 3, "grains: the shared schedule is where grains start");
+}
+
 // A slot as a 1.9 project (version 4) saved it, loaded by this build.
 static FxSlot slotFrom19 (const char* values)
 {
@@ -682,8 +790,9 @@ static void testSameSoundAs19()
     {
         const auto f = fingerprint (slotFrom19 (c.values));
         std::printf ("  %s: energy %.9g shape %.9g\n", c.name, f.first, f.second);
-        const bool same = std::abs (f.first - c.energy) <= 1.0e-5 * std::abs (c.energy)
-                       && std::abs (f.second - c.shape) <= 1.0e-6 * std::abs (c.energy) * 504.0;
+        // Grains' Time (150 ms) is now a knob, so its reach differs by about 0.001 sample: 1e-4, not exact
+        const bool same = std::abs (f.first - c.energy) <= 1.0e-4 * std::abs (c.energy)
+                       && std::abs (f.second - c.shape) <= 1.0e-5 * std::abs (c.energy) * 504.0;
         CHECK (same, (juce::String (c.name) + ": a 1.9 slot sounds as it did").toRawUTF8());
     }
 }
@@ -1351,9 +1460,6 @@ static void testRestClearsDisplay()
 // Free modes read their knob in Hz; Sync modes as a note value.
 static void testFreeKnobLabels()
 {
-    CHECK (fxValueText (FxType::Grains, 0, 0, 0.f) == "60 Hz" && fxValueText (FxType::Grains, 0, 0, 1.f) == "2 Hz"
-               && fxValueText (FxType::Grains, 1, 0, 0.f) == "1/32",
-           "grains: Free spawn in Hz, Sync spawn as a note value");
 }
 
 int main()
@@ -1370,6 +1476,10 @@ int main()
     testGlitchSync();
     testGlitchSchedule();
     testDisplayPosition();
+    testGrainsParams();
+    testGrainsTime();
+    testGrainsDuck();
+    testGrainSchedule();
     testSlotsIndependent();
     testFreeKnobLabels();
     testDelay();

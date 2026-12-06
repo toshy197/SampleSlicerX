@@ -550,6 +550,13 @@ static void migrateSlot (FxSlot& s, int fromVersion, int savedMode)
         s.p[glitchp::sync] = savedMode == 1 ? 1.f : 0.f;   // the Free and Sync modes became the Sync button
         s.mode = 0;
     }
+    if (fromVersion < 5 && s.type == FxType::Grains)
+    {
+        s.p[grainp::sync] = savedMode == 1 ? 1.f : 0.f;
+        s.mode = 0;
+        s.p[grainp::duck] = 0.f;
+        s.p[grainp::time] = std::log (15.f) / std::log (100.f);   // 150 ms (10-1000 ms, exponential): the old reach
+    }
     if (fromVersion >= 3) return;
     if (s.type == FxType::Delay)
     {

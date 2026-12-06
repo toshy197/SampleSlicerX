@@ -365,6 +365,26 @@ int glitchAction (const FxSlot& s, int64_t index, int64_t seed) noexcept
          : roll < (edge += s.p[glitchp::reverse]) ? 3
          : roll < (edge += s.p[glitchp::octave]) ? 4 : 0;
 }
+double grainInterval (const FxSlot& s, double sr, double bpm) noexcept
+{
+    const bool sync = s.p[grainp::sync] >= 0.5f;
+    return juce::jmax (32.0, sync ? divisionBeats (s.p[grainp::rate]) * 60.0 / juce::jlimit (20.0, 400.0, bpm) * sr
+                                  : sr / expo (1.f - s.p[grainp::rate], 2.f, 60.f));
+}
+
+GrainEvent grainAt (const FxSlot& s, int64_t gridSlot, int64_t seed, double interval, double sr) noexcept
+{
+    GrainEvent e;
+    e.start = (int64_t) std::ceil ((double) gridSlot * interval
+                                   + interval * 0.8 * s.p[grainp::rateRnd] * hashUnit (gridSlot, seed, 0, 31));
+    double pitch = std::round (lin (s.p[grainp::pitch], -12.f, 12.f));
+    if (hashUnit (gridSlot, seed, 0, 32) < s.p[grainp::octave]) pitch += hashUnit (gridSlot, seed, 0, 33) < 0.5f ? 12.0 : -12.0;
+    e.semis = (float) pitch;
+    const double size = lin (s.p[grainp::size], 10.f, 400.f) * 0.001 * sr;
+    e.length = juce::jmax (64, (int) (size * (1.0 + s.p[grainp::sizeRnd] * (hashUnit (gridSlot, seed, 0, 34) * 1.6 - 0.8))));
+    return e;
+}
+
 
 //==============================================================================
 struct FxProcessor::State
@@ -972,42 +992,38 @@ struct FxProcessor::State
     //==========================================================================
     void granular (const FxSlot& s, float* l, float* r, int n, const FxContext& ctx)
     {
-        const bool sync = mode == 1;
-        const double interval = juce::jmax (32.0, sync ? divisionBeats (s.p[0]) * 60.0 / ctx.bpm * sr
-                                                       : sr / expo (1.f - s.p[0], 2.f, 60.f));
-        const double size = lin (s.p[2], 10.f, 400.f) * 0.001 * sr;
-        const double semis = std::round (lin (s.p[4], -12.f, 12.f));
-        const float fb = s.p[6] * 0.9f, mix = s.p[kMixParam];
+        const double interval = grainInterval (s, sr, ctx.bpm);
+        const double reach = expo (s.p[grainp::time], 10.f, 1000.f) * 0.001 * sr;   // Time: how far back a grain may start
+        const float fb = s.p[grainp::feedback] * 0.9f, mix = s.p[kMixParam], duck = s.p[grainp::duck];
+        const float envAtt = smoothCoef (0.002, sr), envRel = smoothCoef (0.25, sr);
 
         for (int i = 0; i < n; ++i)
         {
             // One grain in each slot of a grid on the song timeline, placed in its slot by a hash of
-            // the slot (Spawn Rnd). Grains depend on the song position only, so a bounce from any
+            // the slot (Rate's Rnd). Grains depend on the song position only, so a bounce from any
             // bar spawns what played there, however long the effect has been running.
             const int64_t at = ctx.position + i;
             const auto gridSlot = (int64_t) std::floor ((double) at / interval);
             if (gridSlot != spawnSlot)
             {
                 spawnSlot = gridSlot;
-                spawnAt = (int64_t) std::ceil ((double) gridSlot * interval
-                                               + interval * 0.8 * s.p[1] * hashUnit (gridSlot, seed, 0, 31));
+                spawnAt = grainAt (s, gridSlot, seed, interval, sr).start;
             }
 
             if (at == spawnAt)
             {
                 const int64_t id = gridSlot;
+                const auto e = grainAt (s, id, seed, interval, sr);
                 for (auto& g : grains)
                 {
                     if (g.on) continue;
-                    double pitch = semis;
-                    if (hashUnit (id, seed, 0, 32) < s.p[5]) pitch += hashUnit (id, seed, 0, 33) < 0.5f ? 12.0 : -12.0;
-                    const double ratio = std::pow (2.0, pitch / 12.0);
+                    const double ratio = std::pow (2.0, (double) e.semis / 12.0);
                     g.on = true;
                     g.age = 0;
-                    g.length = juce::jmax (64, (int) (size * (1.0 + s.p[3] * (hashUnit (id, seed, 0, 34) * 1.6 - 0.8))));
+                    g.length = e.length;
                     g.step = 1.0 - ratio;      // change of the delay per sample
                     // start far enough back that a fast grain never catches the write head
-                    g.delay = 64.0 + juce::jmax (0.0, ratio - 1.0) * g.length + hashUnit (id, seed, 0, 35) * 0.15 * sr;
+                    g.delay = 64.0 + juce::jmax (0.0, ratio - 1.0) * g.length + hashUnit (id, seed, 0, 35) * reach;
                     const float pan = hashUnit (id, seed, 0, 36);
                     g.panL = std::cos (pan * 1.5707963f) * 1.2f;
                     g.panR = std::sin (pan * 1.5707963f) * 1.2f;
@@ -1031,8 +1047,12 @@ struct FxProcessor::State
 
             const float inL = l[i], inR = r[i];
             ring.push (inL + std::tanh (wl) * fb, inR + std::tanh (wr) * fb);
-            l[i] = inL + mix * (wl - inL);
-            r[i] = inR + mix * (wr - inR);
+            // Duck: the louder the dry signal, the quieter the grains (as Delay's)
+            const float level = juce::jmax (std::abs (inL), std::abs (inR));
+            duckEnv += (level > duckEnv ? envAtt : envRel) * (level - duckEnv);
+            const float duckGain = 1.f - duck * juce::jmin (1.f, duckEnv * 4.f);
+            l[i] = inL + mix * (wl * duckGain - inL);
+            r[i] = inR + mix * (wr * duckGain - inR);
         }
     }
 

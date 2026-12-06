@@ -726,6 +726,36 @@ static void testGlitchMigration()
            "state: a 1.10 Glitch round-trips Sync off");
 }
 
+// 1.10: Grains' Free and Sync modes became the Sync button; Duck starts at 0 and Time at 150 ms, its old reach.
+static void testGrainsMigration()
+{
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        SharedProject sp;
+        const auto& g = loadOldSlot (sp, mode == 0 ? "7,0,1,0.3,0.4,0.35,0.3,0.6,0.4,0.3,0.8,0,0,0,0"
+                                                   : "7,1,1,0.3,0.4,0.35,0.3,0.6,0.4,0.3,0.8,0,0,0,0", "", 4);
+        const float want[] { 0.3f, 0.4f, 0.35f, 0.3f, 0.6f, 0.4f, 0.3f, 0.8f };
+        bool kept = g.type == FxType::Grains && g.mode == 0;
+        for (int k = 0; k < 8; ++k) kept = kept && g.p[(size_t) k] == want[k];
+        CHECK (kept && g.p[grainp::sync] == (float) mode && g.p[grainp::duck] == 0.f
+                   && fxValueText (g, grainp::time, g.p[grainp::time]) == "150 ms",
+               mode == 0 ? "migration: a 1.9 Grains (Free) loads with Sync off, Duck 0, Time 150 ms"
+                         : "migration: a 1.9 Grains (Sync) loads with Sync on, Duck 0, Time 150 ms");
+    }
+    SharedProject a, b;
+    a.edit ([] (Project& p)
+    {
+        auto& s = p.chains[1].slots[3];
+        s = defaultSlot (FxType::Grains);
+        for (int k = 0; k <= grainp::time; ++k) s.p[(size_t) k] = 0.03f + 0.08f * (float) k;
+    });
+    b.fromValueTree (a.toValueTree());
+    bool same = true;
+    for (int k = 0; k <= grainp::time; ++k)
+        same = same && std::abs (b.project.chains[1].slots[3].p[(size_t) k] - (0.03f + 0.08f * (float) k)) < 1.0e-6f;
+    CHECK (same, "state: a 1.10 Grains round-trips its eleven values");
+}
+
 static void testMigration()
 {
     SharedProject a;
@@ -852,6 +882,7 @@ int main()
     testTwelveKnobs();
     testMigration();
     testGlitchMigration();
+    testGrainsMigration();
     testStateCache();
     testUndoAudioLimit();
     return testResult();
