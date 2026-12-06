@@ -64,15 +64,16 @@ The `...` button next to the macros opens the Rnd Pitch settings:
 |---|---|---|
 | Delay | Digital, Tape, Ping Pong, Ambient | Tone graph with a handle for each cut; Time (note values with *Sync*, 10-2000 ms without), Feedback, Flutter, Mix; Duck. Tape adds Noise and Drop (short dips, like worn tape) |
 | Reverb | Hall, Plate, Shimmer, Convolve | Pre-EQ graph; Decay, Size, Damping, Mix; Duck. Convolve: Pre-delay, Mix and a list of six impulse responses (synthesised in code) |
-| Dynamics | Smooth, Punch, Natural compressors, OTT | |
+| Dynamics | *OTT*, *Auto* and *Clip* buttons | Compressor: gain-reduction history; Style (Smooth, Punch, Natural), Compress, Makeup, Amount; Limit. *OTT*: three band meters; Depth, Time, Up, Down, Makeup, Amount; Limit. *Auto* makes up the level the compression takes; *Clip* clips the output at 0 dB; Limit pushes it into a 0 dB ceiling |
 | Distortion | Soft Clip, Hard Clip, Fuzz, Fold, Crunch, Bit Crush | Curve and Tone graph; Drive, Tone, Output, Mix. Bit Crush: Bits (16 to 1), Rate, Tone, Output, Mix, and Jitter |
-| Filter | LP–BP–HP morph with envelope (retriggered by each slice) and LFO | |
+| Filter | The LFO's shape: Sine, Triangle, Saw, Square | Response graph: drag its point for Cutoff (across) and Res (up); Cutoff, Res, Morph (low-pass to band-pass to high-pass), Env (an envelope retriggered by each slice), LFO; Decay and Rate sliders; *LFO sync* (Rate as a note value, or 0.1-20 Hz) |
 | Glitch | Stutter, Drop, Reverse, Octave; Free or Sync | |
 | Grains | Spawn and size with random amounts, pitch, random octave, feedback; Free or Sync | |
 | Shaper | Pump, Gate, Ramp Up, Ramp Down, Triangle, Trance, Custom | The shape: click adds a point, drag moves it, double-click removes it; editing a preset makes it Custom. Curve bends the segment after the selected point. Rate, Depth; *Retrig* restarts the shape at each hit |
 
-- With *Animations* on (Settings > Display), a line shows where the shaper is playing.
+- With *Animations* on (Settings > Display), a line shows where the shaper is playing, the filter's curve follows the cutoff it plays, and Dynamics shows its gain reduction or OTT's bands live.
 - Projects saved before 1.8 load with the new knobs set to sound as close as they can; Distortion's Bias, Reverb's Width and Shimmer amount, and the Shaper's Smooth and Phase are gone.
+- Projects saved before 1.9: a Filter gets *LFO sync* on and Mix 100 % (Mix is gone); a compressor becomes Style plus Compress set to the same reduction at -6 dBFS; OTT keeps Depth and Time, its Output becomes Makeup, and its Low / Mid / High gains are gone.
 
 - By default, bus 1 holds a delay and bus 2 a reverb, both 100 % wet.
 

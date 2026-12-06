@@ -161,7 +161,7 @@ From the review in `review-2026-12.md`; the owner chose the small, clear fixes (
 
 ## Effects like the original (1.8)
 
-The owner asked for the Effects tab to follow the original's parameters, not only its look, and accepted that projects saved before 1.8 may sound different in the changed effects (2026-12-05). The design is `docs/superpowers/specs/2026-12-05-effects-1.8-design.md`; Filter, Dynamics, Glitch and Grains follow in 1.9 and 1.10 and keep their knobs until then.
+The owner asked for the Effects tab to follow the original's parameters, not only its look, and accepted that projects saved before 1.8 may sound different in the changed effects (2026-12-05). The design is `docs/superpowers/specs/2026-12-05-effects-1.8-design.md`; Filter and Dynamics followed in 1.9; Glitch and Grains follow in 1.10.
 
 - **Knobs removed:** Distortion's Bias (a project saved with Bias off centre sounds different), Reverb's Width (now always full width) and Shimmer's amount (a fixed amount that cannot run away at the longest Decay), Shaper's Smooth (a fixed 1 ms smoothing stops clicks) and Phase. Their indices stay unused, so old projects load.
 - **Projects saved before 1.8** (state version 3 from 1.8) are moved over on load: a Delay gets Sync on (1.0-1.7 delays always followed the tempo), Noise 30 % (the hiss Tape always had) and Drop 0; the six Conv reverb modes become Convolve with that impulse chosen, and every Reverb gets Size 50 %, High cut open and Duck 0; Bitcrush's Bits are scaled so the same bit depth plays (16 to 2 became 16 to 1), and Jitter starts at 0; a Shaper's Depth takes Depth x Mix, Mix goes to 100 % and Retrig off, which plays the same gain.
@@ -172,3 +172,15 @@ The owner asked for the Effects tab to follow the original's parameters, not onl
 - **Tight is drawn on the cells** whenever it is off centre: the dimmed part and the fades are the ones the player uses (one shared function in Core).
 - **Animations** (Settings > Display) switches the live parts of Effects; in 1.8 that is the shaper's playhead. Graphs that change only when a value changes are always drawn.
 - **Settings in tabs**: Display, Theme, About; the version line moved into About.
+
+## Filter and Dynamics like the original (1.9)
+
+The design is `docs/superpowers/specs/2026-12-06-effects-1.9-design.md`, approved by the owner with every call below (2026-12-06).
+
+- **Filter**: Mix is gone (the original has none); a project saved before 1.9 gets Mix 100 % and *LFO sync* on (the LFO always followed the tempo). Without LFO sync, Rate runs 0.1-20 Hz. The graph's vertical line marks the Cutoff knob; the curve and its point follow the cutoff the envelope and LFO play (Animations on). Dragging the point sets Cutoff from where the mouse is across and Res from how far it moved up (120 px for the whole range), since the point's height also depends on Morph.
+- **Dynamics**: two modes, Compressor and OTT, switched by the OTT button; Style is a knob (Smooth, Punch, Natural: the attack, release and knee of the old three modes at their default Attack and Release). Compress moves the threshold from 0 to -36 dB and the ratio from 1:1 to 8:1 together.
+- **Limit** is not explained by the original's screenshots: here it pushes the output up to +12 dB into a 0 dBFS ceiling, through a limiter with an instant attack (no sample passes 0 dBFS, no latency) or, with Clip on, the clipper.
+- **Auto** measures: the level before and after the compression, averaged over about 1 s, gives the makeup (at most ±12 dB), on both modes. Until 1.9 it was an estimate from the threshold.
+- **Projects saved before 1.9**: Smooth, Punch and Natural become the Compressor with that Style; Compress is set so the reduction at -6 dBFS is the old one; the old Gain is Makeup; Clip, Auto and Mix keep theirs; the Attack and Release knobs go. OTT keeps Depth and Time; its Output becomes Makeup; Up and Down start at 100 % (the old OTT did both); its Low / Mid / High gains go (the original has none), so a project with them off centre sounds different.
+- **A sleeping chain clears its displays** (the effects skip a chain after 4 s of silence): the filter's curve goes back to the knob, the gain-reduction history runs flat, and the shaper's playhead goes, where in 1.8 it stood still.
+- **The header button** is at least 46 px and wider for its text ("LFO sync"); a slider's name box also fits its widest value ("254 ms").
