@@ -145,7 +145,12 @@ class ImpulseResponses
 public:
     static constexpr int kCount = 6, kBlock = 256, kBins = kBlock + 1;
 
+    // Above 48 kHz the impulses are made, and convolved, at half or a quarter of `sampleRate` (1.11.2),
+    // so the cost and the memory stay those of 44.1 or 48 kHz and the sound stays the same.
     void prepare (double sampleRate);
+
+    int factor() const noexcept                  { return decimation; }   // 1, 2, 4 ...
+    double rate() const noexcept                 { return innerRate; }    // the rate convolved at
 
     int partitions (int ir) const noexcept       { return counts[(size_t) ir]; }
     int maxPartitions() const noexcept           { return maxCount; }
@@ -158,7 +163,8 @@ public:
 private:
     std::array<std::array<std::vector<float>, 2>, kCount> data;
     std::array<int, kCount> counts {};
-    int maxCount = 0;
+    int maxCount = 0, decimation = 1;
+    double innerRate = 44100.0;
 };
 
 // Three chains of four slots: send 1, send 2, master.

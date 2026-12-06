@@ -1457,6 +1457,166 @@ static void testRestClearsDisplay()
            "a chain asleep clears its displays");
 }
 
+// 1.11.2 (review 1.4): above 48 kHz the Convolve reverb runs at half or a quarter of the rate inside.
+// The same tones at 48 and 192 kHz: 100 ms of three sines, then silence.
+static Buffer convolveTones (double sr, int impulse, double seconds, double toneHz = 0.0)
+{
+    ImpulseResponses irs;
+    irs.prepare (sr);
+    FxProcessor fx;
+    fx.prepare (sr, irs);
+    auto s = defaultSlot (FxType::Reverb, 3);
+    s.p[kMixParam] = 1.f;
+    s.p[reverbp::impulse] = impulseValue (impulse);
+    Buffer b (2, (int) (seconds * sr));
+    b.clear();
+    for (int i = 0; i < (int) (0.1 * sr); ++i)
+    {
+        const double t = i / sr;
+        const float v = toneHz > 0.0 ? 0.3f * (float) std::sin (kTwoPi * toneHz * t)
+                                     : (float) (0.2 * std::sin (kTwoPi * 220.0 * t) + 0.15 * std::sin (kTwoPi * 1000.0 * t)
+                                                + 0.1 * std::sin (kTwoPi * 3100.0 * t));
+        b.setSample (0, i, v);
+        b.setSample (1, i, v * 0.8f);
+    }
+    runFrom (fx, s, b, 0);
+    return b;
+}
+
+static double windowDb (const Buffer& b, double sr, double from, double length)
+{
+    const int start = (int) (from * sr), count = (int) (length * sr);
+    double sum = 0.0;
+    for (int c = 0; c < 2; ++c)
+        for (int i = start; i < start + count; ++i) sum += (double) b.getSample (c, i) * b.getSample (c, i);
+    return 10.0 * std::log10 (sum / (2.0 * count) + 1.0e-30);
+}
+
+static void testConvolveRates()
+{
+    ImpulseResponses at48, at96, at192;
+    at48.prepare (48000.0);
+    at96.prepare (96000.0);
+    at192.prepare (192000.0);
+    CHECK (at96.maxPartitions() == at48.maxPartitions() && at192.maxPartitions() == at48.maxPartitions(),
+           "convolve: 96 and 192 kHz hold the impulses of 48 kHz");
+
+    // the sound at 44.1 and 48 kHz is the one 1.11.1 made
+    for (double sr : { 44100.0, 48000.0 })
+    {
+        const auto b = convolveTones (sr, 2, 2.0);
+        double energy = 0.0, weighted = 0.0;
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            energy += (double) b.getSample (0, i) * b.getSample (0, i);
+            weighted += std::abs ((double) b.getSample (1, i)) * i / b.getNumSamples();
+        }
+        std::printf ("convolve %.0f Hz fingerprint: %.9g %.9g\n", sr, energy, weighted);
+        const double wantEnergy = sr == 48000.0 ? 909.696567 : 769.094444, wantWeighted = sr == 48000.0 ? 325.0009 : 286.994344;
+        CHECK (std::abs (energy / wantEnergy - 1.0) < 1.0e-6 && std::abs (weighted / wantWeighted - 1.0) < 1.0e-6,
+               "convolve: 44.1 and 48 kHz sound as in 1.11.1");
+    }
+
+    // the same tones at 96 and 192 kHz decay like at 48 kHz, window by window
+    for (int ir : { 2, 5 })
+    {
+        const auto ref = convolveTones (48000.0, ir, 3.0);
+        for (double sr : { 96000.0, 192000.0 })
+        {
+            const auto b = convolveTones (sr, ir, 3.0);
+            double worst = 0.0;
+            for (double t = 0.05; t < 2.9; t += 0.05)
+            {
+                const double r = windowDb (ref, 48000.0, t, 0.05);
+                if (r > -70.0) worst = juce::jmax (worst, std::abs (windowDb (b, sr, t, 0.05) - r));
+            }
+            std::printf ("convolve impulse %d at %.0f Hz: at most %.2f dB from 48 kHz per 50 ms\n", ir, sr, worst);
+            CHECK (worst < 1.5, "convolve: 96 and 192 kHz decay like 48 kHz");
+        }
+    }
+
+    // a tone above what 48 kHz holds is filtered out, not folded down into the audible range
+    {
+        const double hiDb = windowDb (convolveTones (192000.0, 0, 1.0, 30000.0), 192000.0, 0.05, 0.5);
+        const double loDb = windowDb (convolveTones (192000.0, 0, 1.0, 3000.0), 192000.0, 0.05, 0.5);
+        std::printf ("convolve at 192 kHz: 30 kHz tone %.1f dB against 3 kHz %.1f dB\n", hiDb, loDb);
+        CHECK (hiDb < loDb - 40.0, "convolve: a 30 kHz tone at 192 kHz does not fold down");
+    }
+
+    {   // CPU of the longest impulse at 192 kHz, for status.md
+        const auto started = juce::Time::getMillisecondCounterHiRes();
+        convolveTones (192000.0, 5, 5.0);
+        std::printf ("convolve 2.5 s at 192 kHz: %.1f %% of one core\n",
+                     (juce::Time::getMillisecondCounterHiRes() - started) / (5.0 * 10.0));
+    }
+}
+
+// 1.11.2 (review 1.4): switching a slot's effect does not wipe megabytes on the audio thread, and the
+// slot still comes back without what it heard before.
+static void testSwitchIsCheap()
+{
+    {
+        const double sr = 192000.0;
+        ImpulseResponses irs;
+        irs.prepare (sr);
+        FxProcessor fx;
+        fx.prepare (sr, irs);
+        const auto a = defaultSlot (FxType::Filter, 0), b = defaultSlot (FxType::Dynamics, 0);
+        float l[64] {}, r[64] {};
+        FxContext ctx;
+        double worst = 0.0;
+        for (int k = 0; k < 40; ++k)
+        {
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            fx.process ((k % 2) ? a : b, l, r, 64, ctx);
+            worst = juce::jmax (worst, juce::Time::getMillisecondCounterHiRes() - t0);
+        }
+        std::printf ("switching Filter and Dynamics at 192 kHz: worst %.3f ms\n", worst);
+        CHECK (worst < 0.5, "switching an effect at 192 kHz takes under 0.5 ms (a 512 block is 2.7 ms)");
+    }
+
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    FxProcessor fx;
+    fx.prepare (kTestSr, irs);
+    auto play = [&] (const FxSlot& slot, Buffer& b, int64_t& pos)
+    {
+        for (int i = 0; i < b.getNumSamples(); i += 512)
+        {
+            const int n = juce::jmin (512, b.getNumSamples() - i);
+            FxContext ctx;
+            ctx.bpm = 120.0;
+            ctx.position = pos;
+            fx.process (slot, b.getWritePointer (0, i), b.getWritePointer (1, i), n, ctx);
+            pos += n;
+        }
+    };
+    auto delay = defaultSlot (FxType::Delay, 0);
+    delay.p[delayp::feedback] = 0.9f;
+    delay.p[delayp::noise] = 0.f;
+    auto conv = defaultSlot (FxType::Reverb, 3);
+    conv.p[reverbp::impulse] = impulseValue (5);
+    const std::pair<const char*, FxSlot> slots[] { { "Delay", delay }, { "Hall", defaultSlot (FxType::Reverb, 0) },
+                                                   { "Convolve", conv }, { "Glitch", defaultSlot (FxType::Glitch, 0) },
+                                                   { "Grains", defaultSlot (FxType::Grains, 0) } };
+    for (const auto& [name, slot] : slots)
+    {
+        int64_t pos = 0;
+        fx.reset();
+        Buffer loud = burst ((int) kTestSr);
+        play (slot, loud, pos);
+        Buffer other (2, 512);
+        other.clear();
+        play (defaultSlot (FxType::Filter, 0), other, pos);
+        Buffer after (2, (int) (2 * kTestSr));
+        after.clear();
+        play (slot, after, pos);
+        const float left = after.getMagnitude (0, after.getNumSamples());
+        if (left > 1.0e-6f) std::printf ("%s after a switch: %g left\n", name, left);
+        CHECK (left <= 1.0e-6f, "a slot switched away and back starts silent");
+    }
+}
+
 // Free modes read their knob in Hz; Sync modes as a note value.
 static void testFreeKnobLabels()
 {
@@ -1489,6 +1649,8 @@ int main()
     testFilter();
     testDynamics();
     testRestClearsDisplay();
+    testConvolveRates();
+    testSwitchIsCheap();
     testIdleCost();
     CHECK (allocations == 0, "no C++ allocations while processing");
     return testResult();

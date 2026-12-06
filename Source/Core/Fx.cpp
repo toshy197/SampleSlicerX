@@ -38,38 +38,80 @@ float lowpassCoef (float hz, double sr) noexcept
     return 1.f - std::exp (-kTwoPiF * juce::jmin (hz, (float) (sr * 0.45)) / (float) sr);
 }
 
-// Stereo ring buffer addressed by an ever-increasing write position.
+// Stereo ring buffer addressed by an ever-increasing write position. clear() only forgets: samples
+// older than the last clear() read as silence, so a switch of effect costs nothing on the audio
+// thread however long the ring is (1.11.2; it zeroed several MB before).
 struct Ring
 {
     std::vector<float> data[2];
-    int size = 0, write = 0;
+    int size = 0, write = 0, filled = 0;   // filled: samples pushed since the last clear, at most size
 
     void prepare (int samples)
     {
         size = samples;
         for (auto& d : data) d.assign ((size_t) samples, 0.f);
-        write = 0;
+        write = filled = 0;
     }
-    void clear()
-    {
-        for (auto& d : data) std::fill (d.begin(), d.end(), 0.f);
-        write = 0;
-    }
+    void clear() noexcept { write = filled = 0; }
     void push (float l, float r) noexcept
     {
         data[0][(size_t) write] = l;
         data[1][(size_t) write] = r;
         if (++write >= size) write = 0;
+        if (filled < size) ++filled;
     }
     // `delay` samples behind the write position, linearly interpolated
     float read (int channel, double delay) const noexcept
     {
-        double p = (double) write - juce::jlimit (1.0, (double) size - 2.0, delay);
+        const double d = juce::jlimit (1.0, (double) size - 2.0, delay);
+        double p = (double) write - d;
         if (p < 0.0) p += size;
         const int i = (int) p;
         const float f = (float) (p - i);
-        const auto& d = data[channel];
-        return d[(size_t) i] * (1.f - f) + d[(size_t) (i + 1 >= size ? 0 : i + 1)] * f;
+        const int age = write - i <= 0 ? write - i + size : write - i;   // samples ago tap i was pushed
+        const auto& v = data[channel];
+        const float a = age <= filled ? v[(size_t) i] : 0.f;
+        const float b = age - 1 <= filled ? v[(size_t) (i + 1 >= size ? 0 : i + 1)] : 0.f;
+        return a * (1.f - f) + b * f;
+    }
+};
+
+// An 8th-order Butterworth low-pass in four biquads, stereo: the Convolve reverb's filters around its
+// change of rate (1.11.2).
+struct Lowpass8
+{
+    float b0[4] {}, b1[4] {}, b2[4] {}, a1[4] {}, a2[4] {};
+    float z1[2][4] {}, z2[2][4] {};
+
+    void design (double cutoff, double sr)
+    {
+        static constexpr double kQ[4] { 0.50979558, 0.60134489, 0.89997622, 2.56291545 };
+        const double w = kTwoPi * cutoff / sr, cw = std::cos (w), sw = std::sin (w);
+        for (int k = 0; k < 4; ++k)
+        {
+            const double alpha = sw / (2.0 * kQ[k]), a0 = 1.0 + alpha;
+            b0[k] = b2[k] = (float) ((1.0 - cw) * 0.5 / a0);
+            b1[k] = (float) ((1.0 - cw) / a0);
+            a1[k] = (float) (-2.0 * cw / a0);
+            a2[k] = (float) ((1.0 - alpha) / a0);
+        }
+        clear();
+    }
+    void clear() noexcept
+    {
+        std::fill (&z1[0][0], &z1[0][0] + 8, 0.f);
+        std::fill (&z2[0][0], &z2[0][0] + 8, 0.f);
+    }
+    float process (int ch, float x) noexcept
+    {
+        for (int k = 0; k < 4; ++k)   // transposed direct form II
+        {
+            const float y = b0[k] * x + z1[ch][k];
+            z1[ch][k] = b1[k] * x - a1[k] * y + z2[ch][k];
+            z2[ch][k] = b2[k] * x - a2[k] * y;
+            x = y;
+        }
+        return x;
     }
 };
 
@@ -288,9 +330,14 @@ float distortionCurve (int mode, float drive, float x) noexcept
 }
 
 //==============================================================================
-void ImpulseResponses::prepare (double sr)
+void ImpulseResponses::prepare (double hostRate)
 {
     static constexpr double seconds[kCount] { 0.4, 0.9, 1.2, 0.35, 0.8, 2.5 };
+    // 88.2 and 96 kHz convolve at half the rate, 176.4 and 192 kHz at a quarter: 44.1 or 48 kHz
+    decimation = 1;
+    while (hostRate / (decimation * 2) >= 44100.0 * 0.99) decimation *= 2;
+    innerRate = hostRate / decimation;
+    const double sr = innerRate;
     juce::dsp::FFT fft (9);   // 2 * kBlock
     std::vector<float> work ((size_t) kBlock * 4, 0.f);
     maxCount = 0;
@@ -416,6 +463,9 @@ struct FxProcessor::State
     float work[ImpulseResponses::kBlock * 4] {};
     float sum[ImpulseResponses::kBlock * 4] {};
     int convFill = 0, fdlPos = 0;
+    int fdlFilled = 0;            // partitions written since the last clear; older ones are silence
+    int convFactor = 1, convPhase = 0;   // above 48 kHz: one convolved sample every convFactor samples
+    Lowpass8 convDown, convUp;    // around that change of rate
 
     // dynamics
     Detector band[3], comp;
@@ -462,10 +512,11 @@ struct FxProcessor::State
         lp[0] = lp[1] = hp[0] = hp[1] = duckEnv = noiseEnv = 0.f;
         dropStep = -1;
         shimmer[0] = shimmer[1] = 0.f;
-        for (auto& f : fdl) std::fill (f.begin(), f.end(), 0.f);
         std::fill (&inBlock[0][0], &inBlock[0][0] + sizeof (inBlock) / sizeof (float), 0.f);
         std::fill (&outBlock[0][0], &outBlock[0][0] + sizeof (outBlock) / sizeof (float), 0.f);
-        convFill = fdlPos = 0;
+        convFill = fdlPos = fdlFilled = convPhase = 0;   // the history is forgotten, not zeroed
+        convDown.clear();
+        convUp.clear();
         for (auto& b : band) b.env = 0.f;
         comp.env = 0.f;
         autoIn = autoOut = autoDb = limitEnv = blockReduction = 0.f;
@@ -620,7 +671,8 @@ struct FxProcessor::State
             std::copy_n (work, bins, fdl[ch].data() + (size_t) fdlPos * bins);
 
             std::fill (sum, sum + B * 4, 0.f);
-            for (int p = 0; p < parts; ++p)
+            const int heard = juce::jmin (parts, juce::jmin (history, fdlFilled + 1));
+            for (int p = 0; p < heard; ++p)
             {
                 const float* x = fdl[ch].data() + (size_t) ((fdlPos - p + history) % history) * bins;
                 const float* h = irs->spectrum (ir, ch, p);
@@ -635,6 +687,7 @@ struct FxProcessor::State
             std::copy_n (inBlock[ch] + B, B, inBlock[ch]);
         }
         fdlPos = (fdlPos + 1) % history;
+        fdlFilled = juce::jmin (history, fdlFilled + 1);
     }
 
     void reverbProcess (const FxSlot& s, float* l, float* r, int n)
@@ -670,7 +723,7 @@ struct FxProcessor::State
             wl -= hp[0];
             wr -= hp[1];
 
-            if (conv)
+            if (conv && convFactor == 1)
             {
                 constexpr int B = ImpulseResponses::kBlock;
                 inBlock[0][B + convFill] = wl;
@@ -682,6 +735,27 @@ struct FxProcessor::State
                     convolveBlock (ir);
                     convFill = 0;
                 }
+            }
+            else if (conv)   // above 48 kHz: filter, keep every convFactor-th sample, convolve, fill back in
+            {
+                constexpr int B = ImpulseResponses::kBlock;
+                const float dl = convDown.process (0, wl), dr = convDown.process (1, wr);
+                float ul = 0.f, ur = 0.f;
+                if (++convPhase == convFactor)
+                {
+                    convPhase = 0;
+                    inBlock[0][B + convFill] = dl;
+                    inBlock[1][B + convFill] = dr;
+                    ul = outBlock[0][convFill] * (float) convFactor;
+                    ur = outBlock[1][convFill] * (float) convFactor;
+                    if (++convFill == B)
+                    {
+                        convolveBlock (ir);
+                        convFill = 0;
+                    }
+                }
+                wl = convUp.process (0, ul);
+                wr = convUp.process (1, ur);
             }
             else
             {
@@ -1106,6 +1180,9 @@ void FxProcessor::prepare (double sr, const ImpulseResponses& irs, int seed)
     s.fdn.prepare (sr);
     for (auto& f : s.fdl)
         f.assign ((size_t) irs.maxPartitions() * ImpulseResponses::kBins * 2, 0.f);
+    s.convFactor = irs.factor();
+    s.convDown.design (0.375 * irs.rate(), sr);   // 18 kHz at 48 kHz inside: under the fold at 24 kHz
+    s.convUp.design (0.375 * irs.rate(), sr);
 
     const juce::dsp::ProcessSpec spec { sr, 512, 2 };
     s.xLow.prepare (spec);
