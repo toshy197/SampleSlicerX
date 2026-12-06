@@ -1,8 +1,8 @@
-# Chopcorn
+# SampleSlicerX
 
 A loop slicer and pattern sampler: VST3 and Standalone, built with JUCE 8.0.4 and C++17.
 
-Load up to four loops. Chopcorn slices them, stretches them to the host tempo, puts them in the same key, and builds a step sequence from the slices. You can reshuffle the sequence, edit it, run it through effects, and drag the result into your DAW as a WAV file.
+Load up to four loops. SampleSlicerX slices them, stretches them to the host tempo, puts them in the same key, and builds a step sequence from the slices. You can reshuffle the sequence, edit it, run it through effects, and drag the result into your DAW as a WAV file.
 
 No third-party samples are included. Everything you hear comes from your own files, apart from the built-in synthesised guide drums.
 
@@ -42,7 +42,7 @@ No third-party samples are included. Everything you hear comes from your own fil
 | Gate | How strongly each cell's gate applies. |
 | Nudge | Chance that a step plays a different slice. Up to 75 % it takes a neighbouring slice; above that, any slice of any loop. |
 | Chance | Chance that a step plays at all. |
-| Tight | Bipolar, off at centre. Left ends hits early with a fade out; right fades them in. |
+| Tight | Bipolar, off at centre. Left ends hits early with a fade out; right fades them in. The cells' own fade handles move with it; a handle then sets the cell's own share on top of Tight's. |
 | Rnd Pitch | Random pitch per step, up to ±24 st. |
 
 The `...` button next to the macros opens the Rnd Pitch settings:
@@ -91,14 +91,14 @@ The `...` button next to the macros opens the Rnd Pitch settings:
 - Laid out from the design file: a loop column on the left (name, tempo, key, slice count, *+ Add loop*, loop count), the circles in a corner frame, the five Performance knobs, and the sequence below.
 - The sliders button right of the length lock shows or hides the grid settings (Swing through the lock), to keep the bar tidy.
 - The selected cell has its fade and gate handles and a bar with bus sends, pitch, repeats, gate, gain, lock, shuffle, copy and delete.
-- Icons are the design file's SVG exports (`Resources/icons`). Titles (17 pt and up) are in Pixelify Sans, every other text in Departure Mono, tooltips in Inter; the CHOPCORN wordmark in the footer is drawn in square pixels. All are built into the plugin.
+- Icons are the design file's SVG exports (`Resources/icons`). Titles (17 pt and up) are in Pixelify Sans, every other text in Departure Mono, tooltips in Inter; the SAMPLESLICERX wordmark in the footer is drawn in square pixels. All are built into the plugin; their licences are in the VST3 bundle's `Contents/Resources` folder.
 - Since 1.1 every screen follows the design file: the Keyboard and Effects tabs, the loop settings and slice strip, the library and the popovers.
 
 **Getting audio out**
 - *Drag Audio to DAW* renders the sequence with effects to a 32-bit float WAV, plus a 2 s tail, so a mix above 0 dBFS is not clipped. Right-click it to choose 1, 2, 4 or 8 passes. It starts at the pass the DAW's play head is on (or where *Play* is), so Chance, Nudge, Rnd Pitch, Glitch and Grains choose what played there.
 - The plugin state saves the loops inside the DAW project as 24-bit FLAC, along with everything else. Loops louder than 0 dBFS keep their level.
 - Undo / redo, 60 steps. One press of *Samples* is one step.
-- *Settings* (the button beside Drag Audio), in three tabs: *Display* (interface size 50–300 %, and *Animations*, the live displays in Effects), *Theme* (fifteen colour themes, four of them light; three draw a still halftone dot pattern behind the circles; Fuji morning until you pick one, Original is the design file's) and *About* (the version and the fonts). Kept for every project; the tab you used last opens next time. The window corner also resizes the interface.
+- *Settings* (the gear beside Drag Audio), in three tabs: *Display* (interface size 50–300 %, and *Animations*, the live displays in Effects), *Theme* (eleven colour themes, four of them light; three draw a still halftone dot pattern behind the circles; Fuji morning until you pick one, Original is the design file's) and *About* (the version). Kept for every project; the tab you used last opens next time. The window corner also resizes the interface.
 - Space starts and stops the sequence while the DAW is stopped. While the DAW plays, Space is left to the DAW.
 
 ## Gestures that are not visible on screen
@@ -107,7 +107,7 @@ The `...` button next to the macros opens the Rnd Pitch settings:
 |---|---|---|
 | Circles | point at a dot | highlights and names the slice |
 | Circles | click a dot / drag a dot | preview the slice / put it on a cell or a key |
-| Circles | point at a circle | replace, solo, mute, delete, open settings |
+| Circles | point at a circle | the loop's name, tempo and key; replace, solo, mute, delete (asks first), open settings |
 | Sequence | double-click | in a cell: cut it on the nearest grid line; in a gap: add a cell; on a handle: reset it |
 | Sequence | click a cell, then drag its handles | fades and curves (top), gate (bottom triangle); only the selected cell has handles |
 | Sequence | right-click | lock or unlock a cell (also an empty gap) |
@@ -137,7 +137,9 @@ cmake --build build --config Release --parallel 4
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Output goes to `build/ChopShop_artefacts/Release/VST3/Chopcorn.vst3` and `.../Standalone/Chopcorn.exe`.
+Output goes to `build/ChopShop_artefacts/Release/VST3/SampleSlicerX.vst3` and `.../Standalone/SampleSlicerX.exe`.
+
+**From Chopcorn (1.7 to 1.10):** the plugin was called Chopcorn. Remove the old `Chopcorn.vst3` from your VST3 folder when you install `SampleSlicerX.vst3`. The plugin's IDs did not change, so a host should open old projects with SampleSlicerX (not checked in a host). On the first start SampleSlicerX copies `%APPDATA%\Chopcorn` to `%APPDATA%\SampleSlicerX` (or, with no Chopcorn folder, `%APPDATA%\ChopShop`); the old folder is left as it was. The themes Koke, Ruri, Plum ember and Leaf blur are gone; a saved one opens Fuji morning.
 
 **From ChopShop (1.6 and older):** the plugin was called ChopShop until 1.6. Remove the old `ChopShop.vst3` from your VST3 folder when you install `Chopcorn.vst3`. The plugin's IDs did not change, so a host should open old projects with Chopcorn (not checked in a host). On the first start Chopcorn copies `%APPDATA%\ChopShop` (Sound Lib folder, library cache, interface size and theme) to `%APPDATA%\Chopcorn`; the old folder is left as it was.
 

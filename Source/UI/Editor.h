@@ -153,6 +153,13 @@ struct Root : juce::Component, juce::DragAndDropContainer, juce::FileDragAndDrop
 
     int panelTop() const { return ctx.selectedLoop < 0 ? kPanelTop : kTallPanelTop; }
 
+    // The wordmark in the footer, centred where the 1.7 CHOPCORN one was (x 597), 3 px a square.
+    static constexpr float kWordmarkCell = 3.f;
+    static juce::Point<float> wordmarkAt()
+    {
+        return { 597.f - std::round ((float) pixelTextCells (kWordmark) * kWordmarkCell * 0.5f), (float) kBarTop + 22.f };
+    }
+
     explicit Root (ChopShopProcessor& p);
 
     void showOverlay (std::unique_ptr<juce::Component> content, juce::Rectangle<int> where, bool shade);
@@ -195,7 +202,7 @@ public:
     static inline juce::File testSettings;   // the tests' settings file; empty: the user's
     void setAnimations (bool on);
     static std::unique_ptr<juce::PropertiesFile> openSettings();
-    static juce::PropertiesFile::Options settingsFile();   // %APPDATA%\Chopcorn\Chopcorn.settings
+    static juce::PropertiesFile::Options settingsFile();   // %APPDATA%\SampleSlicerX\SampleSlicerX.settings
 
     ui::LookAndFeel look;
     std::unique_ptr<ui::Root> root;

@@ -116,12 +116,9 @@ struct SettingsPanel : Popover
     // One height for every tab: the Theme tab's, every theme in two columns.
     static int preferredHeight() { return kThemesTop + 34 * (((int) themes().size() + 1) / 2) + 12; }
 
-    static juce::StringArray aboutLines()
-    {
-        return { versionText(), "Pixelify Sans: titles", "Departure Mono: text", "Inter: tooltips",
-                 "All under the SIL Open Font License 1.1" };
-    }
-    static int aboutLineTop (int line) { return kContentTop + 50 + 22 * (line - 1); }   // the credits under "Fonts"
+    // 1.11: the version alone. The fonts' licences (SIL Open Font License) ship as files in the plugin's
+    // Resources folder (CMakeLists.txt).
+    static juce::StringArray aboutLines() { return { versionText() }; }
     // the lowest line the current tab draws
     int contentBottom() const
     {
@@ -129,7 +126,7 @@ struct SettingsPanel : Popover
         {
             case Tab::display: return kContentTop + 140;
             case Tab::theme:   return themeChips.isEmpty() ? kContentTop : themeChips.getLast()->getBottom();
-            case Tab::about:   return aboutLineTop (aboutLines().size() - 1) + 16;
+            case Tab::about:   return kContentTop + 18;
         }
         return kContentTop;
     }
@@ -202,11 +199,7 @@ struct SettingsPanel : Popover
         }
         else if (tab == Tab::about)
         {
-            const auto lines = aboutLines();
-            drawLabel (g, lines[0], { 16, kContentTop, w, 18 }, col::text, 11.f);
-            drawLabel (g, "Fonts", { 16, kContentTop + 30, w, 14 }, col::dim, 9.5f);
-            for (int i = 1; i < lines.size(); ++i)
-                drawLabel (g, lines[i], { 16, aboutLineTop (i), w, 16 }, col::soft, 10.f);
+            drawLabel (g, aboutLines()[0], { 16, kContentTop, w, 18 }, col::text, 11.f);
         }
     }
     void resized() override
@@ -295,7 +288,7 @@ struct TopBar : juce::Component
 {
     Context& ctx;
     DragAudioButton drag;
-    Btn passes, refresh_, library { "Sound Lib", {} }, play, randomize { "Randomize", {} }, samples { "Samples", {} },
+    Btn passes, settingsBtn, library { "Sound Lib", {} }, play, randomize { "Randomize", {} }, samples { "Samples", {} },
         slices { "Slices", {} }, guide;
     Switch midiOnly { "MIDI only", {} };
     Drag pitch, out;
@@ -310,8 +303,8 @@ struct TopBar : juce::Component
         passes.glyph = &icons::chevronDown;
         passes.onClick = [this] { drag.showPasses(); };
         passes.setTooltip ("How many passes Drag Audio renders");
-        refresh_.glyph = &icons::refresh;   // the design's icon; it opens the settings
-        refresh_.setTooltip ("Settings");
+        settingsBtn.glyph = &icons::gear;   // 1.11: a gear (the design had a refresh icon)
+        settingsBtn.setTooltip ("Settings");
 
         library.glyph = &icons::music;
         library.look = randomize.look = Btn::Look::flat;
@@ -333,7 +326,7 @@ struct TopBar : juce::Component
         midiOnly.text (10.f, col::dim);
 
         library.onClick = [this] { if (openLibrary) openLibrary(); };
-        refresh_.onClick = [this] { if (openSettings) openSettings(); };
+        settingsBtn.onClick = [this] { if (openSettings) openSettings(); };
         play.look = Btn::Look::bare;
         play.onClick = [this] { ctx.proc.toggleInternalPlay(); refresh(); };
         play.isOn = [this] { return ctx.proc.internalPlayOn() || ctx.proc.isRunning(); };
@@ -388,7 +381,7 @@ struct TopBar : juce::Component
         out.sub = [this] { return out.show (out.get()) + " dB"; };
         out.setTooltip ("Output level");
 
-        for (auto* comp : std::initializer_list<juce::Component*> { &drag, &passes, &refresh_, &library, &play, &randomize,
+        for (auto* comp : std::initializer_list<juce::Component*> { &drag, &passes, &settingsBtn, &library, &play, &randomize,
                                                                     &samples, &slices, &guide, &pitch, &out, &midiOnly })
             addAndMakeVisible (comp);
         tick();
@@ -441,7 +434,7 @@ struct TopBar : juce::Component
     {
         drag.setBounds (16, 16, 156, 30);
         passes.setBounds (172, 16, 24, 30);
-        refresh_.setBounds (202, 16, 30, 30);
+        settingsBtn.setBounds (202, 16, 30, 30);
         library.setBounds (431, 0, 160, 49);
         play.setBounds (591, 0, 98, 69);
         randomize.setBounds (689, 0, 160, 49);

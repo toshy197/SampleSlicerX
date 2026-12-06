@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ChopShop VERSION 1.10.0 LANGUAGES C CXX)
+project(ChopShop VERSION 1.11.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -97,11 +97,11 @@ endif()
 # ---- plugin ----------------------------------------------------------------------------------
 if(CHOPSHOP_BUILD_PLUGIN)
     juce_add_plugin(ChopShop
-        COMPANY_NAME "Chopcorn"
+        COMPANY_NAME "SampleSlicerX"
         PLUGIN_MANUFACTURER_CODE Chop
         PLUGIN_CODE Chsh
         FORMATS VST3 Standalone
-        PRODUCT_NAME "Chopcorn"
+        PRODUCT_NAME "SampleSlicerX"
         IS_SYNTH TRUE
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT FALSE
@@ -124,4 +124,14 @@ if(CHOPSHOP_BUILD_PLUGIN)
             juce::juce_gui_basics juce::juce_gui_extra
         PUBLIC
             juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+
+    # 1.11: the fonts' licences travel inside the VST3 bundle (Contents/Resources), since Settings > About
+    # no longer lists them
+    set(CHOPSHOP_LICENCES "$<TARGET_FILE_DIR:ChopShop_VST3>/../Resources")
+    add_custom_command(TARGET ChopShop_VST3 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CHOPSHOP_LICENCES}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/fonts/OFL.txt" "${CHOPSHOP_LICENCES}/OFL-Inter.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/fonts/OFL-PixelifySans.txt" "${CHOPSHOP_LICENCES}/OFL-PixelifySans.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/Resources/fonts/OFL-DepartureMono.txt" "${CHOPSHOP_LICENCES}/OFL-DepartureMono.txt"
+        VERBATIM)
 endif()

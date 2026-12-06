@@ -35,7 +35,7 @@ The default theme's colours, as in the design file; they match `Theme {}` in `So
 | Labels | `#8582a8` |
 | Slice colours | cyan `#5fe0ff` → blue `#5a68ff` → pink `#ff56e8` |
 
-Type: Inter. Loop name 19, BPM line 11, small labels 9 to 10, wordmark 22 bold, letter-spaced. Since 1.7.1 (not in the design file): text of 17 pt and more in Pixelify Sans, all other text (JUCE's menus and text boxes too) in Departure Mono, tooltips in Inter; the wordmark "CHOPCORN" in square pixels (see the footer).
+Type: Inter. Loop name 19, BPM line 11, small labels 9 to 10, wordmark 22 bold, letter-spaced. Since 1.7.1 (not in the design file): text of 17 pt and more in Pixelify Sans, all other text (JUCE's menus and text boxes too) in Departure Mono, tooltips in Inter; the wordmark in square pixels (see the footer; "SAMPLESLICERX" since 1.11).
 
 ## Icons
 
@@ -51,7 +51,7 @@ Regions: top bar 0,0 1280 x 100; stage 0,100 1280 x 420; sequence panel 0,520 12
 |---|---|---|
 | Drag Audio to DAW | 16,16 156 x 30 | text at +12; icon 14 px at 149,24 |
 | Chevron (drag options) | 172,16 24 x 30 | icon 16 px |
-| Refresh | 202,16 30 x 30 | icon 16 px. Opens Settings (popover 16,54 360 x 478 with fifteen themes: "Interface size" chips 60 x 26, five a row; a divider at y 140; "Theme" at 148; theme chips 160 x 28 in two columns from y 172, 34 apart, a 30 x 10 palette strip at x 10 and the name at x 50; a divider 34 px above the bottom and the version ("Chopcorn 1.7.0"), 9.5 pt, 26 px above it) |
+| Settings (a refresh icon in the design; a gear since 1.11) | 202,16 30 x 30 | icon 16 px. Opens Settings (popover 16,54 360 x 478 with fifteen themes until 1.10, eleven since: "Interface size" chips 60 x 26, five a row; a divider at y 140; "Theme" at 148; theme chips 160 x 28 in two columns from y 172, 34 apart, a 30 x 10 palette strip at x 10 and the name at x 50; a divider 34 px above the bottom and the version ("Chopcorn 1.7.0"), 9.5 pt, 26 px above it) |
 | "AUDIO + MIDI SLICER" | 16,59 | small caps, letter-spaced |
 | Transport block | 431,0 418 x 49 | Sound Lib icon 20 px at 446,14, text 474,16; Randomize text 721,16, icon 20 px at 813,14 |
 | Play / Pause | 591,0 98 x 69 | lighter fill; pause bars 6 x 22 at 629,23 and 644,23 |
@@ -93,7 +93,7 @@ Circle:
 | Loop tool bar | 531,455 218 x 32 | swap 543, S 581, M 618, trash 655, divider 684, sliders 710 (all y 463, 16 px) |
 | Caption "Complex · 130 BPM · E Min" | centred, y 500 | |
 
-Several loops (`Orbs::orbBounds`, in the 700 x 420 stage at 290,100): one or two side by side as above; since 1.10 three as a triangle (one centred on top, two below) and four as a 2 x 2 grid, 14 px apart in a row, 38 px between rows, 12 px kept at the top for the corner marks (about 170 px across). Under three or four the line is the loop's name alone, shortened with "...".
+Several loops (`Orbs::orbBounds`, in the 700 x 420 stage at 290,100): one or two side by side as above; since 1.10 three as a triangle (one centred on top, two below) and four as a 2 x 2 grid, 14 px apart in a row, 38 px between rows, 12 px kept at the top for the corner marks (about 170 px across). Under three or four the line was the loop's name alone, shortened with "...". Since 1.11, as the original: no line under any circle. Pointing at a circle shows the tool strip (218 x 32, centred on the circle's bottom edge, 14 px up) and under it, 3 px below, a box 24 px high with the name (10 pt semibold, `text`) and "130 BPM · E Min" (9.5 pt, `dim`), 12 px padding, kept inside the stage. The delete button turns the strip into a question box 34 px high at the same centre: Delete "name"? (10 pt semibold), then Cancel (chip) and Delete (box), 60 px each.
 
 Sunflower layout: slice *i* (1-based) sits at radius `11.23 * sqrt(i - 0.5)` px from the centre and angle `(i - 1) * 137.5°`, clockwise from 3 o'clock. With 219 slices the outermost dot is at 0.45 of the circle's width.
 
@@ -156,7 +156,7 @@ Under the lane:
 | Sequence tab (selected) | 59,716 106 x 44; accent line 66 x 2 at 79,716; text 81,732 |
 | Keyboard | 190,732 |
 | Effects | 292,732 |
-| Wordmark ("CHOPSHOP" in the design; since 1.7 "CHOPCORN" in 3 px squares, 5 x 7 a letter, 2 squares apart: 162 x 21 from x 516, centred on y 738) | 516,726 158 x 27 |
+| Wordmark ("CHOPSHOP" in the design; 1.7 to 1.10 "CHOPCORN" in 3 px squares, 5 x 7 a letter, 2 squares apart: 162 x 21 from x 516, centred on y 738; since 1.11 "SAMPLESLICERX", 267 x 21, centred on the same x 597) | 464,726 267 x 27 |
 | Undo, Redo icons 16 px | 1094,729 and 1146,729 |
 | Clear All | 1174,725 90 x 28 |
 

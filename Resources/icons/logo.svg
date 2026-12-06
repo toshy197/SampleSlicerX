@@ -1,9 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="26" height="14" viewBox="0 0 26 14" fill="none">
-<!-- CC in square pixels, the wordmark's C (5 x 7) at 2 px a square -->
-<rect x="3" y="0" width="8" height="2" fill="#A6A9FF"/>
-<rect x="1" y="2" width="2" height="10" fill="#A6A9FF"/>
-<rect x="3" y="12" width="8" height="2" fill="#A6A9FF"/>
-<rect x="17" y="0" width="8" height="2" fill="#A6A9FF"/>
-<rect x="15" y="2" width="2" height="10" fill="#A6A9FF"/>
-<rect x="17" y="12" width="8" height="2" fill="#A6A9FF"/>
+<!-- SX in square pixels, the wordmark's letters (5 x 7) at 2 px a square (1.11) -->
+<rect x="3" y="0" width="2" height="2" fill="#A6A9FF"/>
+<rect x="5" y="0" width="2" height="2" fill="#A6A9FF"/>
+<rect x="7" y="0" width="2" height="2" fill="#A6A9FF"/>
+<rect x="9" y="0" width="2" height="2" fill="#A6A9FF"/>
+<rect x="1" y="2" width="2" height="2" fill="#A6A9FF"/>
+<rect x="1" y="4" width="2" height="2" fill="#A6A9FF"/>
+<rect x="3" y="6" width="2" height="2" fill="#A6A9FF"/>
+<rect x="5" y="6" width="2" height="2" fill="#A6A9FF"/>
+<rect x="7" y="6" width="2" height="2" fill="#A6A9FF"/>
+<rect x="9" y="8" width="2" height="2" fill="#A6A9FF"/>
+<rect x="9" y="10" width="2" height="2" fill="#A6A9FF"/>
+<rect x="1" y="12" width="2" height="2" fill="#A6A9FF"/>
+<rect x="3" y="12" width="2" height="2" fill="#A6A9FF"/>
+<rect x="5" y="12" width="2" height="2" fill="#A6A9FF"/>
+<rect x="7" y="12" width="2" height="2" fill="#A6A9FF"/>
+<rect x="15" y="0" width="2" height="2" fill="#A6A9FF"/>
+<rect x="23" y="0" width="2" height="2" fill="#A6A9FF"/>
+<rect x="15" y="2" width="2" height="2" fill="#A6A9FF"/>
+<rect x="23" y="2" width="2" height="2" fill="#A6A9FF"/>
+<rect x="17" y="4" width="2" height="2" fill="#A6A9FF"/>
+<rect x="21" y="4" width="2" height="2" fill="#A6A9FF"/>
+<rect x="19" y="6" width="2" height="2" fill="#A6A9FF"/>
+<rect x="17" y="8" width="2" height="2" fill="#A6A9FF"/>
+<rect x="21" y="8" width="2" height="2" fill="#A6A9FF"/>
+<rect x="15" y="10" width="2" height="2" fill="#A6A9FF"/>
+<rect x="23" y="10" width="2" height="2" fill="#A6A9FF"/>
+<rect x="15" y="12" width="2" height="2" fill="#A6A9FF"/>
+<rect x="23" y="12" width="2" height="2" fill="#A6A9FF"/>
 </svg>

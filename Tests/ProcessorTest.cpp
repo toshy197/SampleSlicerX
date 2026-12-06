@@ -99,10 +99,22 @@ static void testLibrary (const File& dir, const File& temp)
     CHECK (again.find (dir.getChildFile ("top.wav"), e) && e.analysed, "library: cache reused at once");
 }
 
-// 1.7: the settings move from the ChopShop folder to the Chopcorn one, once; the old folder stays
+// 1.7: the settings move from the ChopShop folder to the Chopcorn one, once; the old folder stays.
+// 1.11: to the SampleSlicerX one, from Chopcorn's or, with no Chopcorn folder, from ChopShop's.
 static void testMigrateSettings (const File& temp)
 {
-    const auto from = temp.getChildFile ("AppData/ChopShop"), to = temp.getChildFile ("AppData/Chopcorn");
+    {
+        const auto chopcorn = temp.getChildFile ("AppData11/Chopcorn"), to = temp.getChildFile ("AppData11/SampleSlicerX");
+        chopcorn.createDirectory();
+        chopcorn.getChildFile ("Chopcorn.settings").replaceWithText ("<PROPERTIES><VALUE name=\"theme\" val=\"Akane\"/></PROPERTIES>");
+        chopcorn.getChildFile ("folder.txt").replaceWithText ("D:\Loops");
+        CHECK (ChopShopProcessor::migrateSettings (chopcorn, to)
+                   && to.getChildFile ("SampleSlicerX.settings").loadFileAsString().contains ("Akane")
+                   && ! to.getChildFile ("Chopcorn.settings").exists() && to.getChildFile ("folder.txt").loadFileAsString() == "D:\Loops"
+                   && chopcorn.getChildFile ("Chopcorn.settings").existsAsFile(),
+               "settings: Chopcorn's folder is copied to SampleSlicerX's, the window's settings renamed, the old folder kept");
+    }
+    const auto from = temp.getChildFile ("AppData/ChopShop"), to = temp.getChildFile ("AppData/SampleSlicerX");
     CHECK (! ChopShopProcessor::migrateSettings (from, to) && ! to.exists(), "settings: nothing to move, nothing made");
 
     from.createDirectory();
@@ -110,7 +122,7 @@ static void testMigrateSettings (const File& temp)
     from.getChildFile ("folder.txt").replaceWithText ("D:\Samples");
     from.getChildFile ("library.xml").replaceWithText ("<LIBRARY/>");
     CHECK (ChopShopProcessor::migrateSettings (from, to), "settings: the old folder is moved over");
-    CHECK (to.getChildFile ("Chopcorn.settings").loadFileAsString().contains ("Akane") && ! to.getChildFile ("ChopShop.settings").exists()
+    CHECK (to.getChildFile ("SampleSlicerX.settings").loadFileAsString().contains ("Akane") && ! to.getChildFile ("ChopShop.settings").exists()
                && to.getChildFile ("folder.txt").loadFileAsString() == "D:\Samples" && to.getChildFile ("library.xml").existsAsFile(),
            "settings: the window's settings renamed, the library folder and cache kept");
     CHECK (from.getChildFile ("ChopShop.settings").existsAsFile() && from.getChildFile ("folder.txt").existsAsFile(),
@@ -127,7 +139,7 @@ static void testProcessor (const File& dir, const File& temp)
     auto p = std::make_unique<ChopShopProcessor> (settings);
     p->setLibraryFolder (dir);
     CHECK (p->library.waitUntilAnalysed (30000), "processor: library ready");
-    CHECK (p->getName() == "Chopcorn", "the plugin is called Chopcorn");
+    CHECK (p->getName() == "SampleSlicerX", "the plugin is called SampleSlicerX");
 
     auto layout = p->getBusesLayout();
     CHECK (p->isBusesLayoutSupported (layout), "layout: stereo");
@@ -218,7 +230,7 @@ static void testProcessor (const File& dir, const File& temp)
     const auto wav = p->bounceToTempFile (2);
     set (*p, ids::midiOnly, 0.f);
     CHECK (wav.existsAsFile(), "bounce: file written");
-    CHECK (wav.getFileName().startsWith ("Chopcorn_"), "bounce: the file is named after Chopcorn");
+    CHECK (wav.getFileName().startsWith ("SampleSlicerX_"), "bounce: the file is named after SampleSlicerX");
     if (wav.existsAsFile())
     {
         const auto s = readAudioFile (wav);

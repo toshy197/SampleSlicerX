@@ -175,6 +175,15 @@ int main (int argc, char** argv)
 
         // the wordmark in square pixels: its C stays open where the O is closed
         CHECK (ui::pixelTextCells ("CHOPCORN") == 54 && ui::pixelTextCells ({}) == 0, "the wordmark is 5 cells a letter, 2 between");
+        {
+            // 1.11: SAMPLESLICERX, every letter drawn, in the footer between the tabs and Undo
+            bool drawn = juce::String (ui::kWordmark) == "SAMPLESLICERX";
+            for (auto c : juce::String (ui::kWordmark)) drawn = drawn && ui::pixelGlyph (c) != nullptr;
+            const auto at = ui::Root::wordmarkAt();
+            const float right = at.x + (float) ui::pixelTextCells (ui::kWordmark) * ui::Root::kWordmarkCell;
+            std::printf ("wordmark: x %.1f to %.1f\n", at.x, right);
+            CHECK (drawn && at.x >= 357.f + 40.f && right <= 1086.f - 40.f, "the SAMPLESLICERX wordmark is whole and fits the footer");
+        }
         juce::Image mark (juce::Image::RGB, 200, 40, true);
         {
             juce::Graphics g (mark);
@@ -225,16 +234,17 @@ int main (int argc, char** argv)
             CHECK (editor->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey)) && root.ctx.param (ids::play) == was, "Space again stops it");
             CHECK (! editor->keyPressed (juce::KeyPress ('a')), "other keys are left to the host");
 
-            // the settings button: interface size in fixed steps
-            click (root.top.refresh_);
+            // the settings button (1.11: a gear): interface size in fixed steps
+            CHECK (root.top.settingsBtn.glyph == &ui::icons::gear && root.top.settingsBtn.getTooltip() == "Settings", "the settings button is a gear");
+            click (root.top.settingsBtn);
             auto* settings = root.overlay != nullptr ? dynamic_cast<ui::SettingsPanel*> (root.overlay->content.get()) : nullptr;
             CHECK (settings != nullptr && settings->sizes[2].isOn(), "the settings button opens Settings, at 100 %");
             CHECK (juce::String (CHOPSHOP_VERSION).matchesWildcard ("*.*.*", true)
-                       && ui::versionText() == "Chopcorn " + juce::String (CHOPSHOP_VERSION),
+                       && ui::versionText() == "SampleSlicerX " + juce::String (CHOPSHOP_VERSION),
                    "Settings names the version");
-            CHECK (ChopShopEditor::settingsFile().getDefaultFile().getFileName() == "Chopcorn.settings"
-                       && ChopShopEditor::settingsFile().getDefaultFile().getParentDirectory().getFileName() == "Chopcorn",
-                   "the window's settings live in the Chopcorn folder");
+            CHECK (ChopShopEditor::settingsFile().getDefaultFile().getFileName() == "SampleSlicerX.settings"
+                       && ChopShopEditor::settingsFile().getDefaultFile().getParentDirectory().getFileName() == "SampleSlicerX",
+                   "the window's settings live in the SampleSlicerX folder");
             if (settings != nullptr)
             {
                 snapshot (*editor, "01a_settings");
@@ -246,15 +256,14 @@ int main (int argc, char** argv)
                 click (settings->tabs[1]);
                 int chips = 0;
                 for (auto* c : settings->themeChips) chips += c->isVisible() ? 1 : 0;
-                CHECK (settings->tab == Tab::theme && chips == 15 && ! settings->sizes[0].isVisible() && ! settings->animate.isVisible(),
-                       "the Theme tab shows 15 themes");
+                CHECK (settings->tab == Tab::theme && chips == 11 && ! settings->sizes[0].isVisible() && ! settings->animate.isVisible(),
+                       "the Theme tab shows 11 themes");
                 snapshot (*editor, "01b_settings_theme");
                 click (settings->tabs[2]);
-                const auto about = ui::SettingsPanel::aboutLines().joinIntoString ("|");
-                CHECK (settings->tab == Tab::about && ui::SettingsPanel::aboutLines()[0] == ui::versionText()
-                           && about.contains ("Pixelify Sans") && about.contains ("Departure Mono") && about.contains ("Inter")
-                           && about.contains ("SIL Open Font License") && ! settings->sizes[0].isVisible() && ! settings->themeChips[0]->isVisible(),
-                       "About shows the version and the fonts");
+                // 1.11: the version alone; the font licences travel as files in the plugin's Resources folder
+                CHECK (settings->tab == Tab::about && ui::SettingsPanel::aboutLines() == juce::StringArray { ui::versionText() }
+                           && ! settings->sizes[0].isVisible() && ! settings->themeChips[0]->isVisible(),
+                       "About shows the version alone");
                 snapshot (*editor, "01c_settings_about");
                 bool fits = settings->getHeight() == ui::SettingsPanel::preferredHeight() && settings->getBottom() < ui::kHeight;
                 for (int t = 0; t < 3; ++t)
@@ -268,7 +277,7 @@ int main (int argc, char** argv)
                 CHECK (fits, "the panel's height fits every tab");
                 click (settings->tabs[2]);
                 root.closeOverlay();
-                click (root.top.refresh_);
+                click (root.top.settingsBtn);
                 settings = root.overlay != nullptr ? dynamic_cast<ui::SettingsPanel*> (root.overlay->content.get()) : nullptr;
                 CHECK (settings != nullptr && settings->tab == Tab::about, "the tab last used opens again");
                 if (settings == nullptr) return testResult();
@@ -300,15 +309,15 @@ int main (int argc, char** argv)
                 CHECK (settings->getHeight() == ui::SettingsPanel::preferredHeight() && settings->getBottom() < ui::kHeight,
                        "the theme list fits in the panel and the window");
                 {
-                    // old themes keep their place; the 1.6 ones follow
-                    const char* names[] { "Original", "Akane", "Koke", "Ruri", "Kyoto dusk", "Moss light", "Aurora field", "Low tide",
-                                          "Fuji morning", "Plum ember", "Shrine gate", "Riso halftone", "Halftone cyan", "Night halftone", "Leaf blur" };
+                    // 1.11: Koke, Ruri, Plum ember and Leaf blur removed; the others keep their order
+                    const char* names[] { "Original", "Akane", "Kyoto dusk", "Moss light", "Aurora field", "Low tide",
+                                          "Fuji morning", "Shrine gate", "Riso halftone", "Halftone cyan", "Night halftone" };
                     bool same = ui::themes().size() == std::size (names);
                     for (size_t i = 0; same && i < std::size (names); ++i) same = ui::themes()[i].name == names[i];
-                    CHECK (same, "fifteen themes, the four 1.6 ones after Shrine gate");
+                    CHECK (same, "eleven themes, the halftone ones last");
                     int dotted = 0;
                     for (const auto& t : ui::themes()) dotted += (! t.dots.empty() && t.dotAlpha > 0.f) ? 1 : 0;
-                    CHECK (dotted == 3 && ui::themes()[11].dots.size() >= 2 && ui::themes()[14].dots.empty(),
+                    CHECK (dotted == 3 && ui::themes()[8].dots.size() >= 2 && ui::themes()[7].dots.empty(),
                            "the three halftone themes draw dots; the others stars");
                 }
                 const auto defaultSpace = ui::col::space;
@@ -326,6 +335,10 @@ int main (int argc, char** argv)
                 CHECK (! ui::setTheme ({}) && ui::activeTheme.name == "Fuji morning", "no saved theme gives Fuji morning");
                 CHECK (! ui::setTheme ("No such theme") && ui::activeTheme.name == "Fuji morning", "an unknown theme name gives Fuji morning");
                 CHECK (! ui::setTheme ("Default") && ui::activeTheme.name == "Fuji morning", "the 1.4 to 1.6 name Default gives Fuji morning");
+                bool gone = true;
+                for (const char* removed : { "Koke", "Ruri", "Plum ember", "Leaf blur" })
+                    gone = gone && ! ui::setTheme (removed) && ui::activeTheme.name == "Fuji morning";
+                CHECK (gone, "a theme removed in 1.11 opens Fuji morning");
                 editor->setTheme ("Original");   // the screens below are checked in the design's colours
             }
             root.closeOverlay();

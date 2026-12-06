@@ -301,7 +301,7 @@ void Backdrop::paint (juce::Graphics& g)
     g.setColour (col::line);
     g.fillRect (0, kBarTop, kWidth, 1);
     drawIcon (g, icons::logo, { 16.f, 730.f, 26.f, 14.f }, col::accent);
-    drawPixelText (g, "CHOPCORN", { 516.f, (float) kBarTop + 22.f }, 3.f, col::text);   // 162 x 21, where the 22 pt wordmark was
+    drawPixelText (g, kWordmark, Root::wordmarkAt(), Root::kWordmarkCell, col::text);
 }
 
 void LoopInfo::paint (juce::Graphics& g)
@@ -413,9 +413,9 @@ ChopShopEditor::ChopShopEditor (ChopShopProcessor& p) : AudioProcessorEditor (p)
 juce::PropertiesFile::Options ChopShopEditor::settingsFile()
 {
     juce::PropertiesFile::Options o;
-    o.applicationName = "Chopcorn";
+    o.applicationName = "SampleSlicerX";
     o.filenameSuffix = ".settings";
-    o.folderName = "Chopcorn";
+    o.folderName = "SampleSlicerX";
     o.osxLibrarySubFolder = "Application Support";
     return o;
 }

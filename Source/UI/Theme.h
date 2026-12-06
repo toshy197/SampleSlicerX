@@ -151,10 +151,6 @@ inline const std::vector<Theme>& themes()
         Theme {},
         makeTheme ("Akane", false, { 0xffdcd7d8, 0xfff44f62, 0xff382442, 0xff111327 },
                    0xff111327, 0xff4c3954, 0xffe7e3e4, 0xfff44f62, 0xfff6a04d, 0xffe3aeb5, 0xfff44f62, 0xff9c5b9e),
-        makeTheme ("Koke", false, { 0xffdde2b7, 0xffaab771, 0xff637549, 0xff283c32 },
-                   0xff141e19, 0xff42563c, 0xffe4e8c8, 0xffaab771, 0xffe39a5b, 0xffdde2b7, 0xffaab771, 0xff7a8d58),
-        makeTheme ("Ruri", false, { 0xff19213d, 0xff3e60bc, 0xff87aede, 0xffe4e8e4 },
-                   0xff101528, 0xff283a70, 0xffe4e8e4, 0xff87aede, 0xfff2a65a, 0xffe4e8e4, 0xff87aede, 0xff5073c8),
         makeTheme ("Kyoto dusk", false, { 0xff0a1633, 0xff1e3d6e, 0xff8294a8, 0xffebae7e, 0xffe66c27 },
                    0xff0a1633, 0xff1e3d6e, 0xfff3e9df, 0xffe66c27, 0xfff2617a, 0xff8294a8, 0xffebae7e, 0xffe66c27),
         makeTheme ("Moss light", true, { 0xffdfe3d3, 0xffa6b79c, 0xff5d765d, 0xff223225, 0xff090d0a },
@@ -165,11 +161,9 @@ inline const std::vector<Theme>& themes()
                    0xff0a1a24, 0xff25505c, 0xffe4ece3, 0xff86b1ac, 0xffe8a26a, 0xffc8d5c7, 0xff86b1ac, 0xff4f8d95),
         makeTheme ("Fuji morning", true, { 0xfff4eae2, 0xffecc8b8, 0xffc0b7be, 0xff7989a7, 0xff3e5079 },
                    0xfff4eae2, 0xffc0b7be, 0xff2b3855, 0xff5e6e95, 0xffc8654c, 0xffd9a08a, 0xff9a92b0, 0xff3e5079),
-        makeTheme ("Plum ember", false, { 0xff2a0e16, 0xff8f302b, 0xffbb866c, 0xff8cbbc4, 0xffd8d3dc },
-                   0xff1b090e, 0xff501b1e, 0xffe6e2ea, 0xff8cbbc4, 0xffe8c26a, 0xffa95140, 0xffbb866c, 0xff8cbbc4),
         makeTheme ("Shrine gate", false, { 0xff10121e, 0xff2d1827, 0xff7c2d32, 0xffc57b71, 0xffe2d3ce },
                    0xff10121e, 0xff491f2b, 0xffe9deda, 0xffc57b71, 0xffe8b04a, 0xff924445, 0xffc57b71, 0xffe2d3ce),
-        // 1.6: three halftone palettes (they draw the dot field) and one from a photo of blurred leaves
+        // 1.6: three halftone palettes (they draw the dot field). 1.11: Koke, Ruri, Plum ember and Leaf blur removed.
         withDots (makeTheme ("Riso halftone", true, { 0xfff6f1e7, 0xfff1e9da, 0xffffb800, 0xffff4f7b, 0xff3a5bff },
                              0xfff6f1e7, 0xffc9bfae, 0xff1c1b19, 0xff3a5bff, 0xffd93a63, 0xffc99000, 0xffff4f7b, 0xff3a5bff),
                   { 0xff3a5bff, 0xffff4f7b, 0xffffb800 }, 0.35f),
@@ -179,8 +173,6 @@ inline const std::vector<Theme>& themes()
         withDots (makeTheme ("Night halftone", false, { 0xffd9fbff, 0xff47c6ff, 0xff1f3fff, 0xff0f1218, 0xff08090c },
                              0xff08090c, 0xff1f2a3d, 0xffd9fbff, 0xff47c6ff, 0xffffb800, 0xffd9fbff, 0xff47c6ff, 0xff1f3fff),
                   { 0xff47c6ff, 0xff1f3fff }, 0.22f),
-        makeTheme ("Leaf blur", false, { 0xff2d562f, 0xff4e7b4a, 0xff76984c, 0xffb1bc50, 0xffa4c0cc, 0xffbdd6e6 },
-                   0xff0c160d, 0xff2d562f, 0xffecf3ea, 0xffb1bc50, 0xffe8936a, 0xffbdd6e6, 0xffb1bc50, 0xff76984c),
     };
     return all;
 }
@@ -191,7 +183,10 @@ constexpr const char* kDefaultTheme = "Fuji morning";
 inline Theme activeTheme;   // what col:: reads; change it with setTheme. The editor sets it on opening.
 
 // The product and its version, as Settings shows them; the number is CMake's project version.
-inline juce::String versionText() { return "Chopcorn " + juce::String (CHOPSHOP_VERSION); }
+inline juce::String versionText() { return "SampleSlicerX " + juce::String (CHOPSHOP_VERSION); }
+
+// The wordmark in the footer (1.11; CHOPCORN from 1.7 to 1.10).
+inline constexpr const char* kWordmark = "SAMPLESLICERX";
 
 // Makes the named theme active (any case); an unknown name gives the default. False if unknown.
 inline bool setTheme (const juce::String& name)
@@ -293,9 +288,9 @@ inline juce::Font pt (float size, Weight w = Weight::regular, float tracking = 0
     return juce::Font (juce::FontOptions (typeface (w, size)).withPointHeight (size).withKerningFactor (tracking));
 }
 
-// The CHOPCORN wordmark in square pixels, 5 x 7 a letter. Pixelify's capital C has only a notch for
-// an opening, and in spaced capitals the footer read "OHOPOORN"; this C is open on the whole right
-// side. Only the wordmark's letters are drawn; others leave a gap.
+// The wordmark in square pixels, 5 x 7 a letter. Pixelify's capital C has only a notch for an opening,
+// and in spaced capitals the 1.7 footer read "OHOPOORN"; this C is open on the whole right side.
+// Only the letters below are drawn; others leave a gap.
 inline const char* const* pixelGlyph (juce::juce_wchar c)
 {
     static const char* const C[] { ".XXXX", "X....", "X....", "X....", "X....", "X....", ".XXXX" };
@@ -304,10 +299,19 @@ inline const char* const* pixelGlyph (juce::juce_wchar c)
     static const char* const P[] { "XXXX.", "X...X", "X...X", "XXXX.", "X....", "X....", "X...." };
     static const char* const R[] { "XXXX.", "X...X", "X...X", "XXXX.", "X.X..", "X..X.", "X...X" };
     static const char* const N[] { "X...X", "XX..X", "X.X.X", "X.X.X", "X..XX", "X...X", "X...X" };
+    static const char* const S[] { ".XXXX", "X....", "X....", ".XXX.", "....X", "....X", "XXXX." };
+    static const char* const A[] { ".XXX.", "X...X", "X...X", "XXXXX", "X...X", "X...X", "X...X" };
+    static const char* const M[] { "X...X", "XX.XX", "X.X.X", "X.X.X", "X...X", "X...X", "X...X" };
+    static const char* const L[] { "X....", "X....", "X....", "X....", "X....", "X....", "XXXXX" };
+    static const char* const E[] { "XXXXX", "X....", "X....", "XXXX.", "X....", "X....", "XXXXX" };
+    static const char* const I[] { "XXXXX", "..X..", "..X..", "..X..", "..X..", "..X..", "XXXXX" };
+    static const char* const X[] { "X...X", "X...X", ".X.X.", "..X..", ".X.X.", "X...X", "X...X" };
     switch (c)
     {
         case 'C': return C;  case 'H': return H;  case 'O': return O;
         case 'P': return P;  case 'R': return R;  case 'N': return N;
+        case 'S': return S;  case 'A': return A;  case 'M': return M;
+        case 'L': return L;  case 'E': return E;  case 'I': return I;  case 'X': return X;
         default:  return nullptr;
     }
 }

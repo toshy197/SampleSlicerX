@@ -115,7 +115,8 @@ inline const Loaded& load (const Icon& icon)
 inline constexpr Icon drag        { "drag.svg" };          // "Drag Audio to DAW"
 inline constexpr Icon chevronDown { "chevronDown.svg" };   // dropdowns
 inline constexpr Icon chevronUp   { "chevronUp.svg" };     // collapse
-inline constexpr Icon refresh     { "refresh.svg" };       // the button next to Drag Audio
+inline constexpr Icon refresh     { "refresh.svg" };       // reset (keyboard)
+inline constexpr Icon gear        { "gear.svg" };          // Settings, next to Drag Audio (1.11)
 inline constexpr Icon music       { "music.svg" };         // Sound Lib
 inline constexpr Icon sparkle     { "sparkle.svg" };       // Randomize
 inline constexpr Icon shuffle     { "shuffle.svg" };       // Samples, Slices, cell shuffle
@@ -142,7 +143,7 @@ inline constexpr Icon lock        { "lock.svg" };
 inline constexpr Icon copy        { "copy.svg" };
 inline constexpr Icon undo        { "undo.svg" };
 inline constexpr Icon redo        { "redo.svg" };
-inline constexpr Icon logo        { "logo.svg" };          // the CC mark in the footer
+inline constexpr Icon logo        { "logo.svg" };          // the SX mark in the footer
 inline constexpr Icon dice        { "dice.svg" };          // randomize keys
 inline constexpr Icon fadeIn      { "fadeIn.svg" };
 inline constexpr Icon fadeOut     { "fadeOut.svg" };
@@ -158,7 +159,7 @@ inline constexpr Icon folder      { "folder.svg" };
 inline constexpr Icon allSounds   { "allSounds.svg" };
 // every icon, for the contact sheet in the UI test
 inline constexpr const Icon* all[] {
-    &drag, &chevronDown, &chevronUp, &refresh, &music, &sparkle, &shuffle, &pitch, &out, &play, &pause, &pauseLine,
+    &drag, &chevronDown, &chevronUp, &refresh, &gear, &music, &sparkle, &shuffle, &pitch, &out, &play, &pause, &pauseLine,
     &swap, &trash, &trashPlain, &sliders, &close, &gate, &nudge, &chance, &tight, &rndPitch, &dots, &corner,
     &lock, &copy, &undo, &redo, &logo, &dice, &fadeIn, &fadeOut,
     &modeTransient, &modeRms, &modeFixed, &modeGrid, &modeOneShot, &search, &folder, &allSounds };

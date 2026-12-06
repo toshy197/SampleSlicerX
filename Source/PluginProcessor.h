@@ -30,7 +30,7 @@ public:
     explicit ChopShopProcessor (juce::File settingsDir = defaultSettingsDir());
     ~ChopShopProcessor() override;
 
-    static juce::File defaultSettingsDir();   // %APPDATA%\Chopcorn, moved over from ChopShop's on the first start
+    static juce::File defaultSettingsDir();   // %APPDATA%\SampleSlicerX, copied from Chopcorn's (or ChopShop's) on the first start
     // Copies `from` to `to` when `to` does not exist yet; true if it did.
     static bool migrateSettings (const juce::File& from, const juce::File& to);
 
@@ -41,7 +41,7 @@ public:
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override                  { return true; }
-    const juce::String getName() const override      { return "Chopcorn"; }
+    const juce::String getName() const override      { return "SampleSlicerX"; }
     bool acceptsMidi() const override                { return true; }
     bool producesMidi() const override               { return false; }
     double getTailLengthSeconds() const override     { return 4.0; }
