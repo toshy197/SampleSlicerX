@@ -1560,6 +1560,19 @@ int main (int argc, char** argv)
             root.tick();
             CHECK (std::abs (g.handle().x - g.axis().xOf (g.knobHz())) < 0.5f, "display -1: the curve sits at the knob");
             g.readCutoff = nullptr;
+
+            // 1.10, a minor from 1.9: the first drag moves Cutoff by the mouse's travel, not to the mouse
+            root.ctx.edit ([] (cs::Project& p) { p.chains[2].slots[0].p[filterp::cutoff] = 0.5f; });
+            card.refresh();
+            const auto& pi = fxParam (now(), filterp::cutoff);
+            const float x0 = g.axis().xOf (g.knobHz());
+            const float want = std::log (g.axis().hzAt (x0 + 10.f) / pi.lo) / std::log (pi.hi / pi.lo);
+            const auto from = juce::Point<float> (x0 - 60.f, g.handle().y);
+            drag (g, from, from + juce::Point<float> (10.f, 0.f));
+            CHECK (std::abs (now().p[filterp::cutoff] - want) < 0.005f, "dragging moves Cutoff by the mouse's travel");
+            const float kept = now().p[filterp::cutoff];
+            click (g, from);
+            CHECK (now().p[filterp::cutoff] == kept, "a click without a move leaves Cutoff");
             card.chooseType (FxType::None);
         }
 
@@ -1599,6 +1612,36 @@ int main (int argc, char** argv)
             g.readDisplay = [] (int band) { return band < 0 ? 0.f : 2.f * (float) (band + 1) - 5.f; };
             root.tick();
             CHECK (g.shownBands[0] == -3.f && g.shownBands[1] == -1.f && g.shownBands[2] == 1.f, "the bands follow the display");
+            click (card.toggles[0]);   // back to the compressor
+
+            // 1.10, the minors from 1.9: the history belongs to what the card shows now
+            auto zero = [&g] { bool z = true; for (float v : g.history) z = z && v == 0.f; return z; };
+            auto fill = [&] { reading = 6.f; for (int i = 0; i < 10; ++i) root.tick(); };
+            g.readDisplay = [&reading] (int) { return reading; };
+            const auto bus1 = view.chains[0].slots[0];
+            root.ctx.edit ([] (cs::Project& p) { p.chains[0].slots[0] = defaultSlot (FxType::Dynamics); });
+            fill();
+            click (fx.tabs[0]);
+            reading = 0.f;
+            root.tick();
+            CHECK (fx.chain == 0 && g.isVisible() && zero(), "another chain: the history starts again");
+            click (fx.tabs[2]);
+            root.ctx.edit ([bus1] (cs::Project& p) { p.chains[0].slots[0] = bus1; });
+            fx.refresh();
+            fill();
+            editor->setAnimations (false);
+            root.tick();
+            editor->setAnimations (true);
+            reading = 0.f;
+            root.tick();
+            CHECK (zero(), "Animations off then on: the history starts again");
+            fill();
+            click (root.tabs[0]);
+            root.tick();
+            click (root.tabs[2]);
+            reading = 0.f;
+            root.tick();
+            CHECK (zero(), "hidden then shown: the history starts again");
             g.readDisplay = nullptr;
             card.chooseType (FxType::None);
         }

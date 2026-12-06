@@ -308,7 +308,7 @@ struct FilterGraph : LiveGraph
 {
     std::function<float()> readCutoff;   // for tests; otherwise the processor's display
     float shownCutoff = -1.f;            // Hz; -1: the knob's
-    float downRes = 0.f, downY = 0.f;
+    float downRes = 0.f, downY = 0.f, downX = 0.f, downKnobX = 0.f;
     bool dragging = false;
 
     using LiveGraph::LiveGraph;
@@ -383,12 +383,14 @@ struct FilterGraph : LiveGraph
         dragging = true;
         downRes = fx().p[cs::filterp::res];
         downY = e.position.y;
+        downX = e.position.x;
+        downKnobX = axis().xOf (knobHz());   // Cutoff moves by the mouse's travel, as Res (1.10)
         repaint();
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
         const auto& pi = cs::fxParam (fx(), cs::filterp::cutoff);
-        const float hz = juce::jlimit (pi.lo, pi.hi, axis().hzAt (e.position.x));
+        const float hz = juce::jlimit (pi.lo, pi.hi, axis().hzAt (downKnobX + e.position.x - downX));
         const float cut = std::log (hz / pi.lo) / std::log (pi.hi / pi.lo);
         const float res = juce::jlimit (0.f, 1.f, downRes + (downY - e.position.y) / 120.f);
         const int c = chain, sl = slot;
@@ -422,6 +424,7 @@ struct DynamicsGraph : LiveGraph
 {
     std::array<float, 120> history {};       // dB of reduction, read at 30 Hz, newest last
     std::array<float, 3> shownBands {};      // dB
+    int shownChain = -1;                     // the chain the history was read from
     std::function<float (int)> readDisplay;  // for tests: -1 the reduction, 0..2 a band; otherwise the processor's display
 
     using LiveGraph::LiveGraph;
@@ -440,9 +443,18 @@ struct DynamicsGraph : LiveGraph
         return what < 0 ? d.reduction.load (std::memory_order_relaxed) : d.bands[(size_t) what].load (std::memory_order_relaxed);
     }
 
+    // The history is what this card read while it could be seen: hidden, with Animations off or after a
+    // switch to another chain it starts again (1.10).
+    void forget()
+    {
+        history.fill (0.f);
+        shownBands.fill (0.f);
+    }
+
     void tick() override
     {
-        if (! live()) return;
+        if (! live()) { forget(); return; }   // nothing drawn from it now: no repaint
+        if (chain != shownChain) { forget(); shownChain = chain; }
         if (ottShown())
         {
             bool moved = false;
@@ -1405,6 +1417,17 @@ struct EffectsView : juce::Component, juce::DragAndDropTarget
             if (s->dynamics.isVisible()) s->dynamics.tick();
             if (s->glitch.isVisible()) s->glitch.tick();
             if (s->grains.isVisible()) s->grains.tick();
+        }
+    }
+
+    // Hidden, the graphs are not ticked: what they read before is stale when the tab shows again (1.10).
+    void visibilityChanged() override
+    {
+        for (auto& s : slots)
+        {
+            s->dynamics.forget();
+            s->glitch.shownEvent = -1.0;
+            s->grains.shownPos = -1.0;
         }
     }
 
