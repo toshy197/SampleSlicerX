@@ -1103,7 +1103,11 @@ int main (int argc, char** argv)
                     for (auto& k : card.knobs) k.over = false;
                     card.createComponentSnapshot (card.getLocalBounds());
 
-                    std::vector<juce::Component*> head { &card.power, &card.title, &card.modePrev, &card.modeName, &card.modeNext, &card.close };
+                    // 1.9: Dynamics has OTT, Auto and Clip where the others have the mode box
+                    const bool dyn = (FxType) t == FxType::Dynamics;
+                    std::vector<juce::Component*> head { &card.power, &card.title, &card.close };
+                    if (dyn) for (auto& b : card.toggles) head.push_back (&b);
+                    else for (auto* b : { &card.modePrev, &card.modeName, &card.modeNext }) head.push_back (b);
                     if (card.button.isVisible()) head.push_back (&card.button);
                     for (size_t a = 0; a < head.size(); ++a)
                     {
@@ -1114,7 +1118,7 @@ int main (int argc, char** argv)
                             if (r.intersects (head[b]->getBounds())) clash.add (here + " header " + juce::String ((int) a) + "/" + juce::String ((int) b));
                     }
                     const auto grip = card.gripArea();
-                    if (grip.getX() < card.title.getRight() || grip.getRight() > card.modePrev.getX())
+                    if (grip.getX() < card.title.getRight() || grip.getRight() > (dyn ? card.toggles[0].getX() : card.modePrev.getX()))
                         clash.add (here + " grip");
                     for (int i = 0; i < kFxParams; ++i)
                     {
@@ -1128,6 +1132,7 @@ int main (int argc, char** argv)
                     }
                 }
                 card.chooseMode (0);
+                if ((FxType) t == FxType::Dynamics) continue;   // no arrows: the OTT button switches its two modes
                 click (card.modePrev);
                 if (now().mode != modes - 1) stepFail.add (juce::String (fxName ((FxType) t)) + " back from the first");
                 click (card.modeNext);
@@ -1187,6 +1192,52 @@ int main (int argc, char** argv)
             CHECK (now().p[shaperp::retrig] >= 0.5f, "Retrig toggles");
             card.chooseType (FxType::Reverb);
             CHECK (! card.button.isVisible(), "Reverb has no button");
+
+            // 1.9: Dynamics' three buttons; OTT switches the mode, Auto and Clip stay (Review Focus 2)
+            card.chooseType (FxType::Dynamics);
+            CHECK (card.toggles[0].isVisible() && card.toggles[0].label == "OTT" && card.toggles[1].label == "Auto"
+                       && card.toggles[2].label == "Clip" && ! card.modeName.isVisible() && ! card.modePrev.isVisible()
+                       && ! card.modeNext.isVisible() && ! card.button.isVisible(),
+                   "Dynamics: OTT, Auto and Clip in the header, no mode box");
+            root.ctx.edit ([] (cs::Project& p) { p.chains[2].slots[0].p[dynp::makeup] = 0.7f; p.chains[2].slots[0].p[dynp::autoGain] = 1.f; });
+            card.refresh();
+            click (card.toggles[2]);
+            const bool clipOn = now().p[dynp::clip] >= 0.5f;
+            click (card.toggles[0]);
+            const bool ottOn = now().mode == 1 && card.toggles[0].isOn();
+            const bool keptOn = now().p[dynp::autoGain] >= 0.5f && now().p[dynp::clip] >= 0.5f && now().p[dynp::makeup] == 0.7f;
+            {
+                int rings = 0, y = -1;
+                bool oneRow = true;
+                for (auto& k : card.knobs)
+                    if (k.isVisible() && k.style == ui::Drag::Style::ring)
+                    {
+                        ++rings;
+                        oneRow = oneRow && (y < 0 || k.getY() == y);
+                        y = k.getY();
+                    }
+                CHECK (rings == 6 && oneRow && card.knobs[dynp::limit].isVisible() && card.knobs[dynp::limit].style == ui::Drag::Style::strip,
+                       "OTT: six rings in one row, Limit a slider");
+            }
+            click (card.toggles[0]);
+            CHECK (clipOn && ottOn && keptOn && now().mode == 0 && now().p[dynp::autoGain] >= 0.5f && now().p[dynp::clip] >= 0.5f
+                       && now().p[dynp::makeup] == 0.7f && ! card.toggles[0].isOn(),
+                   "OTT switches the mode; Auto, Clip and Makeup stay");
+            click (card.toggles[1]);
+            CHECK (now().p[dynp::autoGain] < 0.5f && ! card.toggles[1].isOn(), "Auto toggles");
+
+            // 1.9: Filter
+            card.chooseType (FxType::Filter);
+            {
+                int rings = 0;
+                for (auto& k : card.knobs) rings += k.isVisible() && k.style == ui::Drag::Style::ring ? 1 : 0;
+                CHECK (rings == 5 && card.button.isVisible() && card.button.label == "LFO sync"
+                           && card.knobs[filterp::decay].isVisible() && card.knobs[filterp::decay].style == ui::Drag::Style::strip
+                           && card.knobs[filterp::rate].isVisible() && card.knobs[filterp::rate].style == ui::Drag::Style::strip
+                           && card.modeName.isVisible(),
+                       "Filter: LFO sync in the header, Decay and Rate sliders, five rings");
+            }
+            card.chooseType (FxType::Reverb);   // for the × and undo checks below
 
             click (card.close);
             CHECK (now().type == FxType::None, "× empties the slot");

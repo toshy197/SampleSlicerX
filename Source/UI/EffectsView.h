@@ -415,6 +415,7 @@ struct CardLayout
 {
     std::vector<int> rings, strips;
     int button = -1;   // the parameter the header's button switches, or -1
+    bool graph = true; // a graph fills the box under the header: one ring row; without one, six or more split in two
 };
 
 inline const CardLayout& cardLayout (cs::FxType t)
@@ -430,8 +431,12 @@ inline const CardLayout& cardLayout (cs::FxType t)
                                            { reverbp::duck }, -1 };
         l[(size_t) FxType::Distortion] = { { distp::drive, distp::tone, crushp::tone, distp::output, distp::mix }, { distp::jitter }, -1 };
         l[(size_t) FxType::Shaper]     = { { shaperp::rate, shaperp::depth }, {}, shaperp::retrig };
-        for (auto t_ : { FxType::Dynamics, FxType::Filter, FxType::Glitch, FxType::Grains })
-            l[(size_t) t_] = { all, {}, -1 };
+        l[(size_t) FxType::Filter]     = { { filterp::cutoff, filterp::res, filterp::morph, filterp::env, filterp::lfo },
+                                           { filterp::decay, filterp::rate }, filterp::sync };
+        // Compressor: Style, Compress, Makeup, Amount; OTT: Depth, Time, Up, Down, Makeup, Amount (unnamed ones are skipped)
+        l[(size_t) FxType::Dynamics]   = { { 0, 1, dynp::up, dynp::down, dynp::makeup, dynp::mix }, { dynp::limit }, -1 };
+        for (auto t_ : { FxType::Glitch, FxType::Grains })
+            l[(size_t) t_] = { all, {}, -1, false };
         return l;
     }();
     return table[(size_t) t];
@@ -447,6 +452,7 @@ struct FxSlotView : juce::Component
     int& chain;
     const int slot;
     Btn power, title, modePrev, modeName, modeNext, button, close;
+    std::array<Btn, 3> toggles;                   // Dynamics: OTT, Auto, Clip in place of the mode box (1.9)
     std::array<Btn, cs::kFxTypes - 1> picks;      // every effect but None
     std::array<Drag, cs::kFxParams> knobs;
     CurveEditor curve;
@@ -515,6 +521,34 @@ struct FxSlotView : juce::Component
             if (b >= 0) editSlot ([b] (cs::FxSlot& s) { s.p[(size_t) b] = s.p[(size_t) b] >= 0.5f ? 0.f : 1.f; });
             refresh();
         };
+
+        const char* toggleNames[] { "OTT", "Auto", "Clip" };
+        for (int i = 0; i < 3; ++i)
+        {
+            auto& b = toggles[(size_t) i];
+            b.look = Btn::Look::chip;
+            b.text (9.5f, col::soft);
+            b.label = toggleNames[i];
+            b.padLeft = b.padRight = 2;
+            if (i == 0)
+            {
+                b.isOn = [this] { return fx().mode == 1; };
+                b.onClick = [this] { chooseMode (fx().mode == 1 ? 0 : 1); };
+                b.setTooltip ("OTT: three bands squashed from above and below; off: a compressor");
+            }
+            else
+            {
+                const int param = i == 1 ? cs::dynp::autoGain : cs::dynp::clip;
+                b.isOn = [this, param] { return fx().p[(size_t) param] >= 0.5f; };
+                b.onClick = [this, param]
+                {
+                    editSlot ([param] (cs::FxSlot& s) { s.p[(size_t) param] = s.p[(size_t) param] >= 0.5f ? 0.f : 1.f; });
+                    refresh();
+                };
+                b.setTooltip (i == 1 ? "Auto: make up the level the compression takes" : "Clip: clip the output at 0 dB");
+            }
+            addChildComponent (b);
+        }
 
         close.look = Btn::Look::bare;
         close.glyph = &icons::close;
@@ -661,9 +695,43 @@ struct FxSlotView : juce::Component
         if (has) picking = false;
         const auto& layout = cardLayout (f.type);
         title.label = cs::fxName (f.type);
-        modeName.label = has ? juce::String (cs::fxInfo (f.type, f.mode).name) : juce::String();
+        const bool dyn = has && f.type == cs::FxType::Dynamics, lfo = has && f.type == cs::FxType::Filter;
+        // the Filter's mode is its LFO's shape: "LFO" and the shape drawn after it
+        modeName.label = lfo ? juce::String ("LFO") : has ? juce::String (cs::fxInfo (f.type, f.mode).name) : juce::String();
+        modeName.icon = nullptr;
+        if (lfo)
+        {
+            const int shape = f.mode;
+            auto* self = &modeName;
+            modeName.icon = [shape, self] (juce::Graphics& g, juce::Rectangle<float>, juce::Colour)
+            {
+                const auto r = self->getLocalBounds().toFloat().reduced (4.f, 0.f);   // the whole button, not the icon square
+                const auto text = r.withTrimmedRight (20.f).toNearestInt();
+                drawLabel (g, "LFO", text, col::soft, 10.f, juce::Justification::centredRight);
+                const juce::Rectangle<float> box (r.getRight() - 18.f, r.getCentreY() - 4.f, 14.f, 8.f);
+                juce::Path p;
+                for (int i = 0; i <= 28; ++i)
+                {
+                    const float t = (float) i / 28.f;
+                    const float y = shape == 0 ? std::sin (t * juce::MathConstants<float>::twoPi)
+                                  : shape == 1 ? 1.f - 4.f * std::abs (std::fmod (t + 0.25f, 1.f) - 0.5f)
+                                  : shape == 2 ? 1.f - 2.f * std::fmod (t * 2.f, 1.f)
+                                               : (t < 0.5f ? 1.f : -1.f);
+                    const juce::Point<float> pt (box.getX() + t * box.getWidth(), box.getCentreY() - y * box.getHeight() * 0.5f);
+                    if (i == 0) p.startNewSubPath (pt);
+                    else if (shape == 3 && i == 14) { p.lineTo (pt.x, box.getY()); p.lineTo (pt); }
+                    else if (shape == 2 && i == 14) { p.lineTo (pt.x, box.getBottom()); p.lineTo (pt.x, box.getY()); }
+                    else p.lineTo (pt);
+                }
+                g.setColour (col::soft);
+                g.strokePath (p, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            };
+        }
+        modeName.setTooltip (lfo ? juce::String ("The LFO's shape: ") + cs::fxInfo (f.type, f.mode).name : juce::String ("How this effect works: pick a mode"));
         button.label = layout.button >= 0 && has ? juce::String (cs::fxParam (f, layout.button).name) : juce::String();
-        for (auto* b : { &power, &title, &modePrev, &modeName, &modeNext, &close }) b->setVisible (has);
+        for (auto* b : { &power, &title, &close }) b->setVisible (has);
+        for (auto* b : { &modePrev, &modeName, &modeNext }) b->setVisible (has && ! dyn);
+        for (auto& b : toggles) { b.setVisible (dyn); b.repaint(); }
         button.setVisible (has && layout.button >= 0);
         for (auto& b : picks) b.setVisible (picking);
         layoutHeader();
@@ -691,13 +759,14 @@ struct FxSlotView : juce::Component
         // split in two rows, the first in the graph's box
         const int n = (int) rings.size();
         const bool shaper = f.type == cs::FxType::Shaper;
-        const int perRow = n >= 6 ? (n + 1) / 2 : n;
+        const bool twoRows = n >= 6 && ! layout.graph;
+        const int perRow = twoRows ? (n + 1) / 2 : n;
         const int cell = 252 / juce::jmax (shaper ? 3 : 4, perRow + (shaper ? 1 : 0));   // the shaper's Curve knob needs 84 px for "Select a point"
         for (int j = 0; j < n; ++j)
         {
             setUp (rings[(size_t) j], Drag::Style::ring);
-            const int row = n >= 6 && j >= perRow ? 1 : 0;
-            const int y = n >= 6 && row == 0 ? 34 : 106;
+            const int row = twoRows && j >= perRow ? 1 : 0;
+            const int y = twoRows && row == 0 ? 34 : 106;
             knobs[(size_t) rings[(size_t) j]].setBounds (13 + cell * (j - row * perRow), y, cell, 47);
         }
         // sliders: right-aligned on y 84-96, the name before each bar
@@ -707,8 +776,11 @@ struct FxSlotView : juce::Component
             const int i = strips[(size_t) j];
             setUp (i, Drag::Style::strip);
             const auto font = pt (9.f);
-            const float label = juce::jmax (juce::GlyphArrangement::getStringWidth (font, knobs[(size_t) i].name),
-                                            juce::GlyphArrangement::getStringWidth (font, "100%"));
+            // the name or the widest value it shows while dragged
+            float label = juce::jmax (juce::GlyphArrangement::getStringWidth (font, knobs[(size_t) i].name),
+                                      juce::GlyphArrangement::getStringWidth (font, "100%"));
+            for (float v : { 0.f, 0.5f, 1.f })
+                label = juce::jmax (label, juce::GlyphArrangement::getStringWidth (font, knobs[(size_t) i].show (v)));
             const int w = 46 + (int) std::ceil (label) + 2;
             knobs[(size_t) i].setBounds (right - w, 84, w, 12);
             right -= w + 10;
@@ -761,10 +833,24 @@ struct FxSlotView : juce::Component
         const float nameW = juce::GlyphArrangement::getStringWidth (pt (11.f), title.label);
         title.setBounds (27, kHeadY, (int) std::ceil (nameW) + 8, kHeadH);
         close.setBounds (getWidth() - 27, kHeadY, 20, kHeadH);
-        const int right = button.isVisible() ? close.getX() - 4 - 46 : close.getX();
-        if (button.isVisible()) button.setBounds (right, kHeadY + 1, 46, kHeadH - 2);
+        if (toggles[0].isVisible())   // Dynamics: OTT, Auto, Clip from × leftwards
+        {
+            int x = close.getX() - 2;
+            for (int i = 2; i >= 0; --i)
+            {
+                auto& b = toggles[(size_t) i];
+                const int w = (int) std::ceil (juce::GlyphArrangement::getStringWidth (pt (9.5f), b.label)) + 14;
+                x -= w;
+                b.setBounds (x, kHeadY + 1, w, kHeadH - 2);
+                x -= 4;
+            }
+            return;
+        }
+        const int buttonW = juce::jmax (46, (int) std::ceil (juce::GlyphArrangement::getStringWidth (pt (9.5f), button.label)) + 14);
+        const int right = button.isVisible() ? close.getX() - 4 - buttonW : close.getX();
+        if (button.isVisible()) button.setBounds (right, kHeadY + 1, buttonW, kHeadH - 2);
         const int left = gripArea().getRight() + 4, room = right - 4 - left;
-        const float modeW = juce::GlyphArrangement::getStringWidth (pt (10.f), modeName.label);
+        const float modeW = juce::GlyphArrangement::getStringWidth (pt (10.f), modeName.label) + (modeName.icon ? 20.f : 0.f);
         const int w = juce::jmin ((int) std::ceil (modeW) + 8, room - 28);
         const int x = left + (room - (w + 28)) / 2;
         modePrev.setBounds (x, kHeadY, 14, kHeadH);
