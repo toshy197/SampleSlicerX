@@ -8,11 +8,14 @@ README.md is for users. The notes for working on the code are in `docs/`:
 
 | File | What it holds |
 |---|---|
-| `docs/areas/` | Start here for a bug or a change: one file per part (sequencer, loops, keyboard and MIDI, effects, UI shell, host and state) with its code map, rules, tests, open items and past bugs |
+| `docs/areas/` | Start here for a bug or a change: one file per part (sequencer, loops, keyboard and MIDI, effects, UI shell, host and state, user manual) with its code map, rules, tests, open items and past bugs |
 | `docs/architecture.md` | Source files, threads, signal flow, state format, rules for the audio thread |
 | `docs/ui-layout.md` | Every screen's layout from the design file: boxes, sizes, colours, icons |
 | `docs/decisions.md` | Choices made where the spec or the design said nothing |
 | `docs/status.md` | What is checked, what is not, what is not built |
+| `docs/todo.md` | The owner's open wishes and what was decided against; read it before planning a version |
+| `docs/versions.md` | Every version: commit, branch, what changed, what the owner rejected or rolled back, what is on GitHub |
+| `docs/release.md` | How a version is built, archived, pushed and released, and the traps met on the way |
 | `docs/spec-original.md` | The original specification (HANDOFF); the target, not a record |
 
 ## Build and test
@@ -31,7 +34,7 @@ README.md is for users. The notes for working on the code are in `docs/`:
 ## Rules
 
 - Each version builds into its own `E:\chopshop-build-X.Y.Z` and is archived to `E:\ChopShop-versions\vX.Y.Z\` (VST3, Standalone, zip, `SOURCE.txt` with the commit). Never overwrite an old build.
-- Release steps: bump `VERSION` in CMakeLists.txt, build in a new folder, six tests and pluginval strictness 10, archive, commit.
+- Release steps: bump `VERSION` in CMakeLists.txt, build in a new folder, six tests and pluginval strictness 10, archive, commit, add a row to `docs/versions.md` (details in `docs/release.md`).
 - Push, tag or release only when the owner asks; CI minutes cost money. Ask before copying the VST3 into the system VST3 folder.
 - Never claim something was checked when it wasn't; write "not checked".
 - No SuperSlicer or Virtual Riot names, logos, screenshots or sounds in the product. The reference folder `../ref` never goes into the repo or the plugin.

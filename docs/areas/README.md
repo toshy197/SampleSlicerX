@@ -19,6 +19,7 @@ codebase or old conversations. Each file has the same parts:
 | [effects.md](effects.md) | The Effects tab, the eight effects, the three chains, effect graphs, sleep |
 | [ui-shell.md](ui-shell.md) | Window, themes, fonts, scale, top bar, settings, shared widgets (`Btn`, `Drag`, `Popover`), the UI test's snapshots |
 | [host-state.md](host-state.md) | Processor, parameters, transport and tempo, save / load and migration, undo, threads, drag to DAW |
+| [manual.md](manual.md) | The user manual: its files, how to rebuild it and the PDF, the owner's writing rules |
 
 ## Which file for a symptom
 
@@ -31,6 +32,7 @@ codebase or old conversations. Each file has the same parts:
 | An effect sounds wrong, crashes, uses too much CPU, a knob shows the wrong text | effects.md |
 | Something drawn wrong, in the wrong colour, at the wrong scale, a popup misplaced | ui-shell.md, then the area's file |
 | A project reopens differently, undo goes wrong, the DAW stalls or hangs, the drag file differs | host-state.md |
+| The manual is wrong, a picture or the PDF needs rebuilding | manual.md |
 
 ## Keeping these current
 
