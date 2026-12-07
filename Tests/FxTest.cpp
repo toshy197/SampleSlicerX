@@ -1622,6 +1622,51 @@ static void testFreeKnobLabels()
 {
 }
 
+// 1.13: a value typed into a knob reads back as the same text, for every numeric knob of every effect
+static void testTypedValues()
+{
+    double x = 0.0;
+    CHECK (readNumber ("142,4 BPM", x) && std::abs (x - 142.4) < 1.0e-9, "a comma reads as a decimal point");
+    CHECK (readNumber ("-3 dB", x) && x == -3.0 && readNumber ("+2 st", x) && x == 2.0 && readNumber (".5", x) && x == 0.5,
+           "signs and a leading point");
+    CHECK (! readNumber ("abc", x) && ! readNumber ("", x), "no number, no value");
+
+    int checked = 0, bad = 0;
+    for (int t = 1; t < kFxTypes; ++t)
+        for (int m = 0; m < fxModeCount ((FxType) t); ++m)
+            for (int i = 0; i < kFxParams; ++i)
+            {
+                const auto& info = fxInfo ((FxType) t, m).params[(size_t) i];
+                if (info.name == nullptr) continue;
+                const bool number = info.unit != FxUnit::division && info.unit != FxUnit::toggle
+                                    && info.unit != FxUnit::impulse && info.unit != FxUnit::style && info.unit != FxUnit::none;
+                if (! number)
+                {
+                    if (fxValueFromText (info, "1") >= 0.f) ++bad;
+                    continue;
+                }
+                for (float v : { 0.f, 0.13f, 0.5f, 0.87f, 1.f })
+                {
+                    const auto text = fxValueText ((FxType) t, m, i, v);
+                    const float back = fxValueFromText (info, text);
+                    ++checked;
+                    if (back < 0.f || fxValueText ((FxType) t, m, i, back) != text)
+                    {
+                        ++bad;
+                        std::printf ("  %s %s: \"%s\" read back as %f (\"%s\")\n", fxName ((FxType) t), info.name, text.toRawUTF8(),
+                                     (double) back, fxValueText ((FxType) t, m, i, back).toRawUTF8());
+                    }
+                }
+            }
+    CHECK (checked > 100 && bad == 0, "every numeric knob reads its own text back; menus and switches take no typing");
+
+    const auto& time = fxInfo (FxType::Grains, 0).params[grainp::time];
+    CHECK (fxValueText (FxType::Grains, 0, grainp::time, fxValueFromText (time, "250 ms")) == "250 ms", "Grains Time: 250 ms typed");
+    CHECK (fxValueFromText (time, "5") == 0.f && fxValueFromText (time, "5000") == 1.f, "a typed value past the range is clamped");
+    const FxParamInfo cutoff { "Cutoff", 0.5f, FxUnit::hz, 20.f, 20000.f };
+    CHECK (std::abs (fxValueFromText (cutoff, "2.5k") - fxValueFromText (cutoff, "2500 Hz")) < 1.0e-6f, "2.5k is 2500 Hz");
+}
+
 int main()
 {
     testCellPitchIsHeard();
@@ -1642,6 +1687,7 @@ int main()
     testGrainSchedule();
     testSlotsIndependent();
     testFreeKnobLabels();
+    testTypedValues();
     testDelay();
     testReverb();
     testDistortion();

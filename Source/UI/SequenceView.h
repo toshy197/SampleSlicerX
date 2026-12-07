@@ -175,12 +175,13 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
         return { in ? r.getX() + w * 0.5f : r.getX() + kept - w * 0.5f, kTop + (r.getHeight() - kTop) * (1.f - y) };
     }
 
-    // The <> tab at the top of the selected cell: drag it to slide the cell's audio.
+    // The <> tab of the selected cell: drag it to slide the cell's audio. Since 1.13 it stands in the
+    // row of bar.beat numbers above the cell, on the cell's frame, clear of the waveform and the handles.
     juce::Rectangle<float> slideTab (int i) const
     {
         const auto r = cellBounds (i);
         if (r.getWidth() < 34.f) return {};
-        return juce::Rectangle<float> (28.f, 15.f).withCentre ({ r.getCentreX(), kTop + 7.5f });
+        return juce::Rectangle<float> (28.f, 15.f).withCentre ({ r.getCentreX(), kTop - 7.f });
     }
 
     // Fade, curve and gate handles and the <> tab belong to the selected cell; edges and bodies to every cell.
@@ -193,7 +194,8 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
         auto close = [&] (juce::Point<float> h) { return p.getDistanceFrom (h) < 8.f; };
         if (cell == ctx.selectedCell)
         {
-            // the handles first: a fade can end under the tab
+            // above the cell, the tab wins over a fade handle just under it (a narrow cell)
+            if (p.y < kTop && slideTab (cell).expanded (2.f).contains (p)) return Zone::slide;
             if (close (fadeInHandle (cell))) return Zone::fadeIn;
             if (close (fadeOutHandle (cell))) return Zone::fadeOut;
             if (close (gateHandle (cell))) return Zone::gate;
@@ -742,6 +744,7 @@ struct CellBar : juce::Component
             const bool all = mods.isCommandDown();
             ctx.gestureEdit ([&] (cs::Project& p) { forCells (p, i, all, [&] (cs::Cell& k) { set (k, x); }); });
         };
+        d.typed = [lo, hi] (const juce::String& t) { double x = 0.0; return cs::readNumber (t, x) ? (float) juce::jlimit (0.0, 1.0, (x - lo) / (hi - lo)) : -1.f; };
         d.frame = false;
         d.points = 10.f;
     }
@@ -1302,6 +1305,7 @@ struct SequenceView : juce::Component
             const int b = 1 + juce::roundToInt (v * 7.f);
             if (b != ctx.view.pattern.bars) ctx.edit ([b] (cs::Project& p) { pat::setBars (p, b); });
         };
+        bars.typed = [] (const juce::String& t) { double b = 0.0; return cs::readNumber (t, b) ? (float) juce::jlimit (0.0, 1.0, (b - 1.0) / 7.0) : -1.f; };
         bars.setTooltip ("Length in bars: more bars repeat the pattern, fewer cut it off. Drag or use the wheel");
         showBarTips();
         lock.isOn = [this] { return ctx.view.pattern.lengthLocked; };
@@ -1316,6 +1320,7 @@ struct SequenceView : juce::Component
         swing.get = [this] { return ctx.view.pattern.swing; };
         swing.show = [] (float v) { return juce::String (juce::roundToInt (v * 100.f)) + "%"; };
         swing.begin = [this] { ctx.beginGesture(); };
+        swing.typed = [] (const juce::String& t) { double s = 0.0; return cs::readNumber (t, s) ? (float) juce::jlimit (0.0, 1.0, s / 100.0) : -1.f; };
         swing.set = [this] (float v, const juce::ModifierKeys&) { ctx.gestureEdit ([v] (cs::Project& p) { p.pattern.swing = v; }); };
 
         // 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32
@@ -1357,6 +1362,7 @@ struct SequenceView : juce::Component
             const int u = 1 << juce::roundToInt (v * 4.f);
             if (u != ctx.view.pattern.beatUnit) ctx.edit ([u] (cs::Project& p) { pat::setTimeSignature (p, p.pattern.beatsPerBar, u); });
         };
+        beats.typed = [] (const juce::String& t) { double b = 0.0; return cs::readNumber (t, b) ? (float) juce::jlimit (0.0, 1.0, (b - 1.0) / 15.0) : -1.f; };
         beats.setTooltip ("Time signature: beats in a bar");
         unit.setTooltip ("Time signature: the note value of a beat");
 

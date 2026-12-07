@@ -68,6 +68,9 @@ struct LoopPanel : juce::Component
 
     Btn replace, solo { "S", {} }, mute { "M", {} }, remove, close, play, half, twice,
         clearRange { "Clear", {} }, apply { "Apply Slicing", {} }, autoKey { "Auto", {} }, keyRoot, keyScale, minGap, fold;
+    // 1.13: the trash button asks first, as the circles do: Delete "name"? [Cancel] [Delete] in the header
+    bool confirming = false;
+    Btn cancelDelete { "Cancel", {} }, confirmDelete { "Delete", {} };
     Toggle stretch, drum;
     LoopWave wave { ctx };
     std::array<ModeTile, 5> modes;
@@ -102,7 +105,23 @@ struct LoopPanel : juce::Component
         solo.onClick = [this] { editLoop ([] (cs::Loop& l) { l.solo = ! l.solo; }); };
         mute.isOn = [this] { return loop().mute; };
         mute.onClick = [this] { editLoop ([] (cs::Loop& l) { l.mute = ! l.mute; }); };
-        remove.onClick = [this] { ctx.proc.shared.removeLoop (ctx.selectedLoop); ctx.sync(); if (closed) closed(); };
+        remove.onClick = [this] { setConfirming (true); };
+        cancelDelete.onClick = [this] { setConfirming (false); };
+        confirmDelete.onClick = [this]
+        {
+            const int slot = ctx.selectedLoop;
+            setConfirming (false);
+            if (slot < 0) return;
+            ctx.proc.shared.removeLoop (slot);
+            ctx.sync();
+            if (closed) closed();
+        };
+        cancelDelete.look = Btn::Look::chip;
+        for (auto* b : { &cancelDelete, &confirmDelete })
+        {
+            b->text (11.f);
+            addChildComponent (*b);
+        }
         close.onClick = [this] { if (closed) closed(); };
         // a second click stops the loop instead of starting it again
         play.onClick = [this]
@@ -124,7 +143,8 @@ struct LoopPanel : juce::Component
                          "with its cell; the next hit still cuts it. Works with every slicing mode, no Apply needed.");
         clearRange.onClick = [this] { pending.rangeStart = pending.rangeEnd = 0.0; recount(); };
         apply.isOn = [] { return true; };
-        apply.onClick = [this] { ctx.proc.shared.reslice (ctx.selectedLoop, pending); ctx.sync(); };
+        // 1.13: applying closes loop settings, back to the main screen
+        apply.onClick = [this] { ctx.proc.shared.reslice (ctx.selectedLoop, pending); ctx.sync(); if (closed) closed(); };
         fold.onClick = [this] { setCollapsed (! collapsed); };
         wave.onClick = [this] { setCollapsed (! collapsed); };
         wave.setTooltip ("Hide the slice settings");
@@ -203,6 +223,7 @@ struct LoopPanel : juce::Component
                 recount();
             };
             d.show = [this] (float v) { return juce::String (v * length(), 2).paddedLeft ('0', 5) + " s"; };
+            d.typed = [this] (const juce::String& t) { double s = 0.0; return cs::readNumber (t, s) ? (float) juce::jlimit (0.0, 1.0, s / length()) : -1.f; };
         };
         seconds (from, true);
         seconds (to, false);
@@ -320,6 +341,7 @@ struct LoopPanel : juce::Component
         d.steps = juce::roundToInt ((hi - lo) / step);
         d.get = [this, lo, hi, get] { return (float) ((get (loop()) - lo) / (hi - lo)); };
         d.begin = [this] { ctx.beginGesture(); };
+        d.typed = [lo, hi] (const juce::String& t) { double x = 0.0; return cs::readNumber (t, x) ? (float) juce::jlimit (0.0, 1.0, (x - lo) / (hi - lo)) : -1.f; };
         d.set = [this, lo, hi, step, set, get] (float v, const juce::ModifierKeys&)
         {
             const double value = std::round ((lo + v * (hi - lo)) / step) * step;
@@ -335,6 +357,7 @@ struct LoopPanel : juce::Component
         d.def = (float) ((def - lo) / (hi - lo));
         d.steps = juce::roundToInt ((hi - lo) / step);
         d.get = [lo, hi, get] { return (float) ((get() - lo) / (hi - lo)); };
+        d.typed = [lo, hi] (const juce::String& t) { double x = 0.0; return cs::readNumber (t, x) ? (float) juce::jlimit (0.0, 1.0, (x - lo) / (hi - lo)) : -1.f; };
         d.set = [this, lo, hi, step, set] (float v, const juce::ModifierKeys&)
         {
             set (std::round ((lo + v * (hi - lo)) / step) * step);
@@ -376,6 +399,7 @@ struct LoopPanel : juce::Component
         }
         if (pendingFor != ctx.selectedLoop || pendingId != l.id || appliedStarts != l.starts)
         {
+            if (pendingFor != ctx.selectedLoop) setConfirming (false);   // the question was about another loop
             pendingFor = ctx.selectedLoop;
             pendingId = l.id;
             appliedStarts = l.starts;
@@ -388,8 +412,26 @@ struct LoopPanel : juce::Component
         for (auto* child : getChildren()) child->repaint();
     }
 
+    void setConfirming (bool ask)
+    {
+        confirming = ask;
+        for (auto* b : { &replace, &solo, &mute, &remove, &close }) b->setVisible (! ask);
+        cancelDelete.setVisible (ask);
+        confirmDelete.setVisible (ask);
+        repaint();
+    }
+    juce::String confirmText() const
+    {
+        auto name = loop().name;
+        if (name.length() > 30) name = name.substring (0, 28).trimEnd() + "...";
+        return "Delete \"" + name + "\"?";
+    }
+    void visibilityChanged() override { if (! isVisible() && confirming) setConfirming (false); }
+
     void resized() override
     {
+        cancelDelete.setBounds (370, 12, 60, 26);
+        confirmDelete.setBounds (436, 12, 60, 26);
         replace.setBounds (333, 13, 24, 24);
         solo.setBounds (365, 12, 24, 26);
         mute.setBounds (392, 12, 24, 26);
@@ -443,14 +485,21 @@ struct LoopPanel : juce::Component
         if (! l.loaded()) return;
         const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
 
-        // header: name, then tempo and key (and how far it is pitched to match)
-        const auto nameFont = pt (13.f, Weight::semibold);
-        const int nameW = juce::jmin (220, (int) std::ceil (juce::GlyphArrangement::getStringWidth (nameFont, l.name)));
-        drawLabel (g, l.name, { 16, 15, nameW + 2, 20 }, col::text, 13.f, juce::Justification::centredLeft, Weight::semibold);
-        juce::String info = juce::String (juce::roundToInt (l.tempo)) + " BPM" + dot + cs::keyName (l.key, l.keyMajor);
-        const float semis = cs::totalSemitones (ctx.view, ctx.selectedLoop);
-        if (semis != 0.f) info << dot << (semis > 0 ? "+" : "") << juce::roundToInt (semis) << " st";
-        drawLabel (g, info, { 16 + nameW + 12, 17, 300 - nameW, 16 }, col::dim, 10.f);
+        // header: name, then tempo and key (and how far it is pitched to match); or the delete question
+        if (confirming)
+        {
+            drawLabel (g, confirmText(), { 16, 15, 346, 20 }, col::text, 12.f, juce::Justification::centredLeft, Weight::semibold);
+        }
+        else
+        {
+            const auto nameFont = pt (13.f, Weight::semibold);
+            const int nameW = juce::jmin (220, (int) std::ceil (juce::GlyphArrangement::getStringWidth (nameFont, l.name)));
+            drawLabel (g, l.name, { 16, 15, nameW + 2, 20 }, col::text, 13.f, juce::Justification::centredLeft, Weight::semibold);
+            juce::String info = juce::String (juce::roundToInt (l.tempo)) + " BPM" + dot + cs::keyName (l.key, l.keyMajor);
+            const float semis = cs::totalSemitones (ctx.view, ctx.selectedLoop);
+            if (semis != 0.f) info << dot << (semis > 0 ? "+" : "") << juce::roundToInt (semis) << " st";
+            drawLabel (g, info, { 16 + nameW + 12, 17, 300 - nameW, 16 }, col::dim, 10.f);
+        }
 
         const std::pair<const char*, int> labels[] { { "Pitch", 16 }, { "Gain", 104 }, { "Tempo", 192 } };
         for (auto& [text, x] : labels)

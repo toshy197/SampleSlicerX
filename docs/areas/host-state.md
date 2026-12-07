@@ -4,7 +4,7 @@
 
 The plugin in a DAW follows the DAW's tempo and transport; the Standalone runs its own (Play,
 the tempo box). A project saved in the DAW reopens as it was, loops included. Undo / redo, 60 steps.
-Drag to DAW renders the sequence (1, 2, 4 or 8 passes) to a WAV and drags it out. Settings live in
+Drag to DAW renders the sequence (played once or repeated ×2, ×4, ×8; called passes, `laps`, in the code) to a WAV and drags it out. Settings live in
 `%APPDATA%\SampleSlicerX` (moved from Chopcorn's or ChopShop's on the first start).
 
 ## Code map

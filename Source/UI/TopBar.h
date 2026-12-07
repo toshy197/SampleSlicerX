@@ -405,6 +405,13 @@ struct TopBar : juce::Component
         };
         tempo.begin = [bpm] { bpm->beginChangeGesture(); };
         tempo.end = [bpm] { bpm->endChangeGesture(); };
+        tempo.typed = [bpm] (const juce::String& text)   // 1.13: "142.4", tenths kept
+        {
+            double b = 0.0;
+            if (! cs::readNumber (text, b)) return -1.f;
+            const auto range = bpm->getNormalisableRange().getRange();
+            return bpm->convertTo0to1 ((float) juce::jlimit ((double) range.getStart(), (double) range.getEnd(), std::round (b * 10.0) / 10.0));
+        };
         tempo.setTooltip ("Tempo while no DAW sets one: drag, Shift for tenths, or use the wheel. Double-click for 130");
 
         for (auto* comp : std::initializer_list<juce::Component*> { &drag, &passes, &settingsBtn, &library, &play, &randomize,

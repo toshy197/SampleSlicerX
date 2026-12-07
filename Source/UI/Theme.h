@@ -702,7 +702,19 @@ struct Drag : juce::Component, juce::SettableTooltipClient
     float barWidth = 40.f;            // strip: the bar's length
     bool wholeValue = false;          // strip: hovered or dragged, the value replaces name and bar
     const juce::Colour* boxFill = &col::panel;   // box: the fill, a col:: colour
-    bool over = false, held = false;
+    // 1.13: right-click opens a text field to type a value (Enter applies, Esc cancels). `typed` turns the
+    // text into 0..1, or < 0 when it is not a value; without it there is no typing.
+    std::function<float (const juce::String&)> typed;
+    std::function<bool()> typable;    // optional: typing only while true (an effect knob that shows a note value is not)
+    bool canType() const { return typed && set && (! typable || typable()); }
+    std::unique_ptr<juce::TextEditor> entry, retired;
+    bool over = false, held = false, rightDown = false;
+
+    ~Drag() override
+    {
+        for (auto* t : { entry.get(), retired.get() })
+            if (t != nullptr) t->onReturnKey = t->onEscapeKey = t->onFocusLost = nullptr;
+    }
 
     float value01() const          { return get ? juce::jlimit (0.f, 1.f, get()) : 0.f; }
     juce::String valueText() const { const float v = value01(); return show ? show (v) : juce::String (juce::roundToInt (v * 100.f)); }
@@ -857,6 +869,12 @@ struct Drag : juce::Component, juce::SettableTooltipClient
     void mouseExit (const juce::MouseEvent&) override  { over = false; repaint(); }
     void mouseDown (const juce::MouseEvent& e) override
     {
+        rightDown = e.mods.isPopupMenu();
+        if (rightDown)
+        {
+            if (canType()) startTyping();
+            return;
+        }
         held = true;
         startValue = get ? get() : 0.f;
         if (begin) begin();
@@ -864,15 +882,23 @@ struct Drag : juce::Component, juce::SettableTooltipClient
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (rightDown) return;
         if (style == Style::bar || style == Style::slider)
             apply ((float) e.x / (float) juce::jmax (1, getWidth()), e.mods);
         else
             apply (startValue + (float) (-e.getDistanceFromDragStartY() + e.getDistanceFromDragStartX())
                                     / (e.mods.isShiftDown() ? pixels * 4.f : pixels), e.mods);
     }
-    void mouseUp (const juce::MouseEvent&) override { held = false; if (end) end(); repaint(); }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (std::exchange (rightDown, false)) return;
+        held = false;
+        if (end) end();
+        repaint();
+    }
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
+        if (e.mods.isPopupMenu()) return;
         if (begin) begin();
         apply (def, e.mods);
         if (end) end();
@@ -886,6 +912,53 @@ struct Drag : juce::Component, juce::SettableTooltipClient
         apply ((get ? get() : 0.f) + (delta > 0.f ? step : -step), e.mods);
         if (end) end();
     }
+
+    juce::String getTooltip() override
+    {
+        auto tip = juce::SettableTooltipClient::getTooltip();
+        if (canType()) tip << (tip.isEmpty() ? "" : ". ") << "Right-click to type a value";
+        return tip;
+    }
+
+    // The text field over the value: a ring's name line, or the whole box.
+    void startTyping()
+    {
+        finishTyping (false);
+        entry = std::make_unique<juce::TextEditor>();
+        auto& t = *entry;
+        t.setFont (pt (style == Style::ring || style == Style::strip ? 9.5f : juce::jmax (9.5f, points)));
+        t.setJustification (juce::Justification::centred);
+        t.setIndents (2, 0);
+        t.setText (valueText().replace ("%", "").trim(), false);
+        t.setBounds (style == Style::ring ? juce::Rectangle<int> (0, 31, getWidth(), 16) : getLocalBounds());
+        t.onReturnKey = [this] { finishTyping (true); };
+        t.onEscapeKey = [this] { finishTyping (false); };
+        t.onFocusLost = [this] { finishTyping (true); };
+        addAndMakeVisible (t);
+        if (isShowing()) t.grabKeyboardFocus();   // the UI test types without a window
+        t.selectAll();
+    }
+    // Applies the text (or not) and drops the field; the field itself is deleted later, outside its own callback.
+    void finishTyping (bool keep)
+    {
+        if (entry == nullptr) return;
+        const auto text = entry->getText();
+        entry->onReturnKey = entry->onEscapeKey = entry->onFocusLost = nullptr;
+        entry->setVisible (false);
+        retired = std::move (entry);
+        juce::Component::SafePointer<Drag> self (this);
+        juce::MessageManager::callAsync ([self] { if (self != nullptr && self->entry == nullptr) self->retired.reset(); });
+        const float v = keep && typed ? typed (text) : -1.f;
+        if (v >= 0.f)
+        {
+            // Shift: the fine steps, so a value that drags in whole steps keeps a typed tenth (the tempo)
+            if (begin) begin();
+            apply (v, juce::ModifierKeys (juce::ModifierKeys::shiftModifier));
+            if (end) end();
+        }
+        repaint();
+    }
+    bool typing() const noexcept { return entry != nullptr; }
 
 private:
     void apply (float v, const juce::ModifierKeys& mods)

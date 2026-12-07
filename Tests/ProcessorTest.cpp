@@ -449,7 +449,14 @@ static void testWorkerStopsQuickly()
     w.stop();
     const double stopMs = juce::Time::getMillisecondCounterHiRes() - t0;
     std::printf ("worker: a full stretch of four 30 s loops %.0f ms, stop during one %.1f ms\n", full, stopMs);
-    CHECK (full > 1000.0 && stopMs < 100.0, "closing during a stretch takes under 100 ms");
+    // The 100 ms promise is for the Release build. Unoptimised (Debug), one 8192-sample piece of
+    // Signalsmith takes about 125 ms on the owner's machine (1.13), so Debug allows 500 ms.
+#if JUCE_DEBUG
+    constexpr double budgetMs = 500.0;
+#else
+    constexpr double budgetMs = 100.0;
+#endif
+    CHECK (full > 1000.0 && stopMs < budgetMs, "closing during a stretch takes under 100 ms (Release; 500 ms in Debug)");
 
     const auto pr = sp.snapshot();
     bool whole = true;

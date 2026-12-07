@@ -13,7 +13,7 @@ toggles the internal Play when the DAW is not playing.
 
 | File | Symbols |
 |---|---|
-| `UI/Theme.h` | `Theme` (colours, `light`), `makeTheme`, `themes()`, `setTheme`, `activeTheme`; `col::` colours (references into `activeTheme`); fonts `pt (size, Weight, tracking)` and `drawLabel`; `LookAndFeel` (popup menus and tooltips in theme colours); widgets `Btn`, `Toggle`, `Drag` (value box or ring: `style`, `pixels`, `steps`, `def`, `get` / `set` / `show`, `begin` / `end` gestures; wheel moves one step), `Overlay`, `Popover`; `Context` |
+| `UI/Theme.h` | `Theme` (colours, `light`), `makeTheme`, `themes()`, `setTheme`, `activeTheme`; `col::` colours (references into `activeTheme`); fonts `pt (size, Weight, tracking)` and `drawLabel`; `LookAndFeel` (popup menus and tooltips in theme colours); widgets `Btn`, `Toggle`, `Drag` (value box or ring: `style`, `pixels`, `steps`, `def`, `get` / `set` / `show`, `begin` / `end` gestures; wheel moves one step; since 1.13 `typed` / `typable` / `canType`: right-click opens `entry`, a `juce::TextEditor`, and `finishTyping` applies it as a Shift drag; the field is deleted later through `retired`), `Overlay`, `Popover`; `Context` |
 | `UI/Icons.h` | Icon names for `Resources/icons/*.svg` and the loader |
 | `UI/Editor.h/.cpp` | `Backdrop` (stars, or a theme's halftone field cached at the pixel scale), `LoopInfo`, `AddSample`, `TabBtn`, `Root` (layout, file drops, drag container), `ChopShopEditor` (scale from settings, 30 Hz timer, `keyPressed` for Space) |
 | `UI/TopBar.h` | `DragAudioButton`, `ThemeChip`, `SettingsPanel` (display, theme, about; sizes 50–300 %; Animations), `GuidePanel`, `Switch`, `TopBar` (the tempo box `tempo` shown while `tempoFromHost()` is false, `bpmArea()`) |
@@ -41,9 +41,10 @@ The editor's 30 Hz timer reads the processor's atomics (playhead, sounding slice
 
 ## Open
 
-- Owner's idea (12-07): type a number into the tempo box, and into `Drag` boxes generally (Grains Time too).
 - Review 1.5 (left by the owner): a drag to the DAW stretches and renders on the message thread inside `mouseDrag`; the window freezes for long renders.
 - Not checked on a real screen: themes and fonts at 50–300 % with Windows display scaling, popup menus and tooltips in theme fonts, two windows switching theme together, the Standalone tempo box, Space inside a DAW.
+
+- Typing (1.13) is checked by calling the text field's `onReturnKey` / `onEscapeKey` in the UI test; real keyboard focus in a DAW window is not checked.
 
 ## Past bugs
 

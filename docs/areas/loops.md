@@ -24,7 +24,7 @@ folder by category.
 | `Core/AudioFiles.h/.cpp` | Read audio formats JUCE knows; write 32-bit float WAV |
 | `PluginProcessor.cpp` | `loadLoop`, `randomizeSamples`, `setLibraryFolder`, `previewFile` / `stopFilePreview` |
 | `UI/Orbs.h` | `Orbs` (circles, dots, hover box `shownName`, tool strip, delete question) |
-| `UI/LoopPanel.h` | `ModeTile`, `LoopWave`, `LoopPanel` (settings, `pending`, `remove` button), `WaveStrip` (selection, start box, markers, zoom, range handles, Delete) |
+| `UI/LoopPanel.h` | `ModeTile`, `LoopWave`, `LoopPanel` (settings, `pending`, `remove` button with its question `confirming` / `setConfirming` / `cancelDelete` / `confirmDelete` since 1.13; `apply` closes the panel since 1.13), `WaveStrip` (selection, start box, markers, zoom, range handles, Delete) |
 | `UI/LibraryPanel.h` | `LibraryPanel` (list, categories, search, Sort, Added mark by file path) |
 | `UI/Editor.h` | `AddSample` (the empty-slot button), `LoopInfo`, `Root` (file drop from Explorer) |
 
@@ -53,7 +53,6 @@ Playback uses `source` while `processed` is null.
 ## Open
 
 - Review 2.5 (left by the owner): the library scan runs in the processor's constructor on the calling thread; every instance scans and writes the same cache.
-- Owner's ideas (12-07): the trash button in loop settings asks before removing, like the circles; *Apply Slicing* closes loop settings and goes back to the main screen.
 - Not checked: slicing and key detection on many real loops; file choosers and drops from Explorer; the library's notice for a file that fails to load.
 
 ## Past bugs

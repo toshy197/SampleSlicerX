@@ -631,6 +631,8 @@ int main (int argc, char** argv)
             const auto tab = grid.slideTab (1).getCentre();
             int under = -1;
             CHECK (grid.hit (tab, under) == ui::CellGrid::Zone::slide && under == 1, "the selected cell has a <> tab");
+            CHECK (grid.slideTab (1).getBottom() <= ui::CellGrid::kTop + 1.f && grid.slideTab (1).getY() >= 0.f,
+                   "1.13: the tab stands in the bar.beat row above the cell, off the waveform");
             grid.mouseMove (mouse (grid, tab, tab, {}));
             CHECK (grid.getTooltip().contains ("slide the audio"), "the tab says what it does");
             float lo = 0.f, hi = 0.f;
@@ -861,6 +863,28 @@ int main (int argc, char** argv)
             CHECK (std::abs (internal() - 142.4f) < 0.01f && box.valueText() == "142.4 BPM", "Shift drags in tenths");
             doubleClick (box, { 60.f, 8.f });
             CHECK (std::abs (internal() - 130.f) < 0.01f, "a double-click puts 130 back");
+
+            // 1.13: right-click types a tempo; Enter applies (tenths kept), Esc and text without a number do nothing
+            CHECK (box.getTooltip().contains ("Right-click to type"), "the tooltip says a value can be typed");
+            click (box, { 60.f, 8.f }, ModifierKeys::rightButtonModifier);
+            CHECK (box.typing() && box.entry->isVisible() && box.entry->getText() == "130 BPM" && std::abs (internal() - 130.f) < 0.01f,
+                   "right-click opens a text field with the tempo, and changes nothing");
+            box.entry->setText ("142,4");
+            box.entry->onReturnKey();
+            CHECK (! box.typing() && std::abs (internal() - 142.4f) < 0.01f && box.valueText() == "142.4 BPM", "typing 142,4 sets 142.4 BPM");
+            click (box, { 60.f, 8.f }, ModifierKeys::rightButtonModifier);
+            box.entry->setText ("200");
+            box.entry->onEscapeKey();
+            CHECK (! box.typing() && std::abs (internal() - 142.4f) < 0.01f, "Esc leaves the tempo as it was");
+            click (box, { 60.f, 8.f }, ModifierKeys::rightButtonModifier);
+            box.entry->setText ("fast");
+            box.entry->onReturnKey();
+            CHECK (std::abs (internal() - 142.4f) < 0.01f, "text without a number changes nothing");
+            click (box, { 60.f, 8.f }, ModifierKeys::rightButtonModifier);
+            box.entry->setText ("999");
+            box.entry->onReturnKey();
+            CHECK (std::abs (internal() - 240.f) < 0.01f, "a tempo past the range is held at 240");
+            doubleClick (box, { 60.f, 8.f });
 
             struct TempoHead : juce::AudioPlayHead
             {
@@ -1154,12 +1178,34 @@ int main (int argc, char** argv)
             proc.processBlock (buf, midi);
             root.tick();
             CHECK (proc.engine.player.previewingLoop() == -1 && ! panel.shownPlaying, "a second click stops it");
-        }        snapshot (*editor, "09_loop_transient");
+        }
+        {
+            // 1.13: the trash button asks first, as the circles do
+            click (panel.remove);
+            CHECK (panel.confirming && panel.confirmDelete.isVisible() && panel.cancelDelete.isVisible() && ! panel.remove.isVisible()
+                       && view.loops[0].loaded(), "Remove asks first: Delete \"name\"? Cancel / Delete");
+            snapshot (*editor, "09a_loop_remove_question");
+            click (panel.cancelDelete);
+            CHECK (! panel.confirming && panel.remove.isVisible() && view.loops[0].loaded() && root.loopPanel.isVisible(),
+                   "Cancel keeps the loop");
+            click (panel.remove);
+            click (panel.confirmDelete);
+            CHECK (! view.loops[0].loaded() && ! root.loopPanel.isVisible(), "Delete removes it and closes loop settings");
+            click (root.undo);
+            CHECK (view.loops[0].loaded(), "and undo brings it back");
+            root.selectLoop (0);
+            CHECK (root.loopPanel.isVisible() && ! panel.confirming, "the question is gone when loop settings open again");
+        }
+        snapshot (*editor, "09_loop_transient");
         click (panel.modes[2]);
         CHECK (panel.pendingCount == 16 && view.loops[0].starts.size() == 8, "pending slicing previews the count");
         snapshot (*editor, "10_loop_fixed");
         click (panel.apply);
         CHECK (view.loops[0].starts.size() == 16, "apply slicing");
+        CHECK (! root.loopPanel.isVisible() && root.ctx.selectedLoop == -1 && root.sequence.isVisible(),
+               "1.13: Apply Slicing closes loop settings");
+        root.selectLoop (0);
+        CHECK (root.loopPanel.isVisible() && panel.pending.mode == SliceMode::Fixed, "and they open again on the applied settings");
         click (panel.modes[3]);
         snapshot (*editor, "11_loop_grid");
         if (shots != File())   // the other two modes, for the manual; back on Grid after
@@ -1996,6 +2042,39 @@ int main (int argc, char** argv)
             CHECK (now().p[grainp::time] > 0.6f, "dragging the Time box up raises Time");
             doubleClick (box, { 20.f, 10.f });
             CHECK (std::abs (now().p[grainp::time] - 0.588f) < 1.0e-6f, "double-click resets Time");
+            click (box, { 20.f, 10.f }, ModifierKeys::rightButtonModifier);
+            CHECK (box.typing() && box.entry->getText() == "150 ms", "1.13: right-click on Time opens a text field");
+            box.entry->setText ("400");
+            box.entry->onReturnKey();
+            CHECK (box.valueText() == "400 ms", "typing 400 sets Time to 400 ms");
+            auto& rate = card.knobs[grainp::rate];
+            CHECK (rate.canType() == (cs::fxParam (now(), grainp::rate).unit != FxUnit::division),
+                   "a knob that shows a note value takes no typing");
+
+            // 1.13 (the owner's references): the power key is a filled square when on, a hollow one when off
+            {
+                auto keyAt = [&card]
+                {
+                    const auto shot = card.createComponentSnapshot (card.power.getBounds());
+                    return shot.getPixelAt (3, 3);   // inside the key's top-left corner, clear of the sign and the frame
+                };
+                auto gap = [] (juce::Colour a, juce::Colour b)
+                {
+                    return std::abs (a.getRed() - b.getRed()) + std::abs (a.getGreen() - b.getGreen()) + std::abs (a.getBlue() - b.getBlue());
+                };
+                const auto lit = keyAt();
+                CHECK (now().on && card.power.getTooltip().contains ("filled"), "an effect on: the tooltip says filled");
+                click (card.power);
+                const auto dark = keyAt();
+                // the same spot inside the key: toward the accent when on, toward the well when off
+                CHECK (! now().on, "a click on the key switches the effect off");
+                CHECK (card.power.getTooltip().contains ("hollow"), "switched off, the tooltip says hollow");
+                CHECK (gap (lit, ui::col::accent) < gap (dark, ui::col::accent) && gap (dark, ui::col::well) < gap (lit, ui::col::well),
+                       "switched off, the key turns from the accent to the well colour");
+                click (card.power);
+                CHECK (now().on, "and on again");
+            }
+            doubleClick (box, { 20.f, 10.f });
 
             auto& g = card.grains;
             CHECK (g.isVisible() && g.getBounds() == card.graphArea(), "Grains shows its grain view");

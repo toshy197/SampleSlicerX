@@ -47,10 +47,11 @@ A cut makes two cells; the second has `skip` set so it plays on from the cut, an
 
 ## Open
 
-- Owner's idea (12-07): move the cell's `< >` slide tab up into the empty strip above the cell (the bar-number row), so it is easier to grab; today it sits on the cell's top edge over the waveform.
 - Not checked by ear: cutting, sliding and Drum in a DAW; the new presets and triplet grids; the guide in 3/4, 5/4, 7/8.
 
 ## Past bugs
+
+- (1.13, not a bug) The `<>` slide tab sat on the cell's top edge over the waveform; it now stands in the bar.beat row above the cell (`CellGrid::slideTab`, `kTop`). Above the cell, `hit` gives the tab priority over a fade handle.
 
 - Voices stopped dead when the stretch worker replaced their audio (review 1.3): fixed in 1.12 with a 5 ms fade and `Voice::hold`.
 - Player and Engine computed positions from different tempos (review 1.2): fixed in 1.5.

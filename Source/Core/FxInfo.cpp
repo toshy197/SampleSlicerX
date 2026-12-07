@@ -267,6 +267,47 @@ juce::String fxValueText (const FxSlot& s, int param, float v)
     return valueText (fxParam (s, param), v);
 }
 
+bool readNumber (const juce::String& text, double& out)
+{
+    const auto t = text.trim().replaceCharacter (',', '.');
+    const int at = t.indexOfAnyOf ("0123456789");
+    if (at < 0) return false;
+    int from = at;
+    if (from > 0 && t[from - 1] == '.') --from;                      // ".5"
+    if (from > 0 && (t[from - 1] == '-' || t[from - 1] == '+')) --from;
+    out = t.substring (from).getDoubleValue();
+    return std::isfinite (out);
+}
+
+float fxValueFromText (const FxParamInfo& i, const juce::String& text)
+{
+    double x = 0.0;
+    if (i.name == nullptr || ! readNumber (text, x)) return -1.f;
+    auto linear = [&] (double v) { return i.hi != i.lo ? (v - i.lo) / (i.hi - i.lo) : 0.0; };
+    auto expo = [&] (double v) { return v <= 0.0 ? (i.hi > i.lo ? 0.0 : 1.0) : std::log (v / i.lo) / std::log ((double) i.hi / i.lo); };
+    double v = -1.0;
+    switch (i.unit)
+    {
+        case FxUnit::percent:  v = i.hi > 1.f ? linear (x) : x / 100.0; break;
+        case FxUnit::bipolar:  v = (x + 100.0) / 200.0; break;
+        case FxUnit::hz:       v = expo (text.containsIgnoreCase ("k") ? x * 1000.0 : x); break;
+        case FxUnit::msExpo:
+        case FxUnit::rate:     v = expo (x); break;
+        case FxUnit::ms:
+        case FxUnit::seconds:
+        case FxUnit::db:
+        case FxUnit::semis:
+        case FxUnit::ratio:
+        case FxUnit::bits:     v = linear (x); break;
+        case FxUnit::division:
+        case FxUnit::toggle:
+        case FxUnit::impulse:
+        case FxUnit::style:
+        case FxUnit::none:     return -1.f;
+    }
+    return (float) juce::jlimit (0.0, 1.0, v);
+}
+
 FxSlot defaultSlot (FxType type, int mode, bool onSendBus)
 {
     FxSlot s;

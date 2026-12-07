@@ -132,7 +132,7 @@ Lane 16,572 1248 x 86:
 - 32 steps of 39 px. Beat lines (every 4 steps) 1 px, step lines 0.5 px.
 - Bar.beat numbers at y 577, 7 px right of each beat line.
 - Cells y 591..658. Each cell: the slice's colour as a 1.4 px line down its left edge; waveform centred with a thin dark outline; tags at +6,+3 (`B1`, `B2`, `×2`).
-- Selected cell: lighter fill over the whole cell; fade handles 5 x 5 in the top corners; gate handle 10 x 6 on the bottom edge at the gate point; stretch handle a flat white bar inside the top edge. The app draws the original's <> tab there instead (28 x 15 at the top centre, accent border; a dot beside it when the audio is slid), shown when the cell is at least 34 px wide.
+- Selected cell: lighter fill over the whole cell; fade handles 5 x 5 in the top corners; gate handle 10 x 6 on the bottom edge at the gate point; stretch handle a flat white bar inside the top edge. The app draws the original's <> tab instead (28 x 15, accent border; a dot beside it when the audio is slid), shown when the cell is at least 34 px wide. Since 1.13 it is centred on the cell in the bar.beat row above it (centre 12 px from the lane's top, its bottom on the cell's frame), no longer over the waveform.
 - Playhead: 1.5 px line, 5 px glow, 8 x 6 cap at the top.
 
 Under the lane:
@@ -188,7 +188,7 @@ Shows C1..B4.
 | Slot cards | 278 x 176 at x 128 / 414 / 700 / 986, y 530 | |
 
 Inside a card (offsets from its corner), since 1.8 in the original's layout (`FxSlotView`, `cardLayout` in `EffectsView.h`):
-- Header, y +7 to +27: power sign +7 (20 x 20); the effect's name +27, as wide as its text (click: the effect menu with *Remove effect*); the grip (two columns of three dots) 2 px after the name; ‹ mode › centred in what is left, the name opens the mode menu (Filter: "LFO" and the shape drawn after it); the effect's button (Sync, Retrig, LFO sync) at least 46 x 18, wider for its text, before ×; × at +251. Dynamics (1.9): OTT, Auto, Clip chips (text + 14 px, 4 px apart) from × leftwards, no mode box. Glitch and Grains (1.10) have one mode and no mode box; Grains' Time box ("Time  150 ms", 9.5 pt, as wide as its widest value + 14) sits 4 px left of Sync.
+- Header, y +7 to +27: power +7 (20 x 20; since 1.13 a key 18 x 18, radius 4: on, filled with the accent and the sign in the panel colour; off, the well colour with a 1 px line frame and the sign dim); the effect's name +27, as wide as its text (click: the effect menu with *Remove effect*); the grip (two columns of three dots) 2 px after the name; ‹ mode › centred in what is left, the name opens the mode menu (Filter: "LFO" and the shape drawn after it); the effect's button (Sync, Retrig, LFO sync) at least 46 x 18, wider for its text, before ×; × at +251. Dynamics (1.9): OTT, Auto, Clip chips (text + 14 px, 4 px apart) from × leftwards, no mode box. Glitch and Grains (1.10) have one mode and no mode box; Grains' Time box ("Time  150 ms", 9.5 pt, as wide as its widest value + 14) sits 4 px left of Sync.
 - Graph box +13,+34 252 x 48: Delay's Tone and Reverb's Pre-EQ (response of the low and high cut, 20 Hz-20 kHz log, 0 dB at y +18, -24 dB at the bottom; handles of 7 px; `150 Hz - 3.0k Hz` top right), Distortion's Curve / Tone (tabs top right), the Shaper's editor (grid 4 x 3, points of 6 px, the selected one filled, the playhead).
 - 1.9: the Filter's response (+24 dB 4 px from the top to -24 dB 4 px from the bottom, 0 dB dotted, a line at the Cutoff knob, a 7 px point on the curve). Dynamics: the gain reduction over 4 s (120 values, 0 dB at the top, -24 dB at the bottom), "Gain reduction" and the value at the bottom, 9 pt; OTT: three panels Low / Mid / High 4 px apart, a bar from each centre line (±24 dB is half the height), the value bottom right.
 - 1.10: Glitch's four lanes (Stutter, Drop, Reverse, Octave; names 8.5 pt in `faint` in the first 48 px, 16 events across the rest, a block per run of events); Grains' grain view (six rows, a 2 px line per grain, brightest in its middle, about 2 s across).
@@ -203,6 +203,7 @@ Inside a card (offsets from its corner), since 1.8 in the original's layout (`Fx
 Header:
 - Title 666,129; "130 BPM · E Min" at 744,132.
 - Icons: swap 987,130; S 1015,125 24 x 26; M 1042; trash 1080; close 1126.
+- 1.13: the trash asks first. The header then shows *Delete "name"?* (12 pt semibold at +16, names past 30 characters end in "...") with Cancel (chip) at +370 and Delete at +436, each 60 x 26, in place of the icons.
 - Play button 666,161 32 x 32; waveform 709,165 435 x 25.
 
 Fields:

@@ -11,7 +11,7 @@ param(
     [string]$Shots = 'E:\chopshop-manual-shots',
     [string]$NodeModules = 'E:\chopshop-tools\manual-node\node_modules',
     [string]$Edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
-    [string]$Version = '1.12.0',
+    [string]$Version = '1.13.0',
     [switch]$SkipPictures
 )
 $ErrorActionPreference = 'Stop'

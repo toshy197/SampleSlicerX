@@ -85,6 +85,12 @@ float impulseValue (int index) noexcept;
 const FxParamInfo& fxParam (const FxSlot&, int index);
 juce::String fxValueText (const FxSlot&, int param, float value);
 
+// 1.13, typing into a box: the first number in the text ("130", "142,4", "-3 dB", "2.5k"); false if none.
+bool readNumber (const juce::String& text, double& out);
+// A typed value in the knob's unit ("250 ms", "2.5k" Hz, "40 %") to its 0..1 knob value, clamped;
+// -1 if the text holds no number or the knob is not a number (division, toggle, impulse, style).
+float fxValueFromText (const FxParamInfo&, const juce::String& text);
+
 // A slot with the default knobs. On a send bus delay and reverb start fully wet.
 FxSlot defaultSlot (FxType, int mode = 0, bool onSendBus = false);
 

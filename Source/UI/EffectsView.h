@@ -877,17 +877,33 @@ struct FxSlotView : juce::Component
         power.look = Btn::Look::bare;
         power.icon = [this] (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour)
         {
+            // 1.13, the owner's references: a square key around the power sign. On: filled with the
+            // accent, the sign cut out in the card's colour. Off: hollow, a thin frame, the sign dim.
+            const bool on = fx().on;
+            const auto key = juce::Rectangle<float> (18.f, 18.f).withCentre (r.getCentre());
+            if (on)
+            {
+                g.setColour (col::accent);
+                g.fillRoundedRectangle (key, 4.f);
+            }
+            else
+            {
+                g.setColour (col::well);
+                g.fillRoundedRectangle (key, 4.f);
+                g.setColour (col::line);
+                g.drawRoundedRectangle (key.reduced (0.5f), 4.f, 1.f);
+            }
             // the power sign: an open ring and a bar through its gap
-            const auto cen = r.getCentre();
+            const auto cen = key.getCentre();
             juce::Path p;
-            p.addCentredArc (cen.x, cen.y + 0.5f, 5.5f, 5.5f, 0.f, 0.6f, juce::MathConstants<float>::twoPi - 0.6f, true);
-            p.startNewSubPath (cen.x, cen.y - 6.5f);
+            p.addCentredArc (cen.x, cen.y + 0.5f, 4.8f, 4.8f, 0.f, 0.6f, juce::MathConstants<float>::twoPi - 0.6f, true);
+            p.startNewSubPath (cen.x, cen.y - 5.8f);
             p.lineTo (cen.x, cen.y - 0.5f);
-            g.setColour (fx().on ? col::accent : col::dim);
+            g.setColour (on ? col::panel : col::dim);
             g.strokePath (p, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         };
-        power.onClick = [this] { editSlot ([] (cs::FxSlot& s) { s.on = ! s.on; }); power.repaint(); };
-        power.setTooltip ("Effect on / off");
+        power.onClick = [this] { editSlot ([] (cs::FxSlot& s) { s.on = ! s.on; }); power.repaint(); showPower(); };
+        showPower();
 
         title.look = Btn::Look::bare;
         title.text (11.f, col::text);
@@ -980,6 +996,9 @@ struct FxSlotView : juce::Component
             k.get = [this, i] { return fx().p[(size_t) i]; };
             k.show = [this, i] (float v) { return cs::fxValueText (fx(), i, v).replace (" %", "%"); };
             k.begin = [this] { ctx.beginGesture(); };
+            // 1.13: a value typed in the knob's unit ("250 ms", "2.5k"); not for note values, menus or switches
+            k.typed = [this, i] (const juce::String& t) { return cs::fxValueFromText (cs::fxParam (fx(), i), t); };
+            k.typable = [this, i] { return cs::fxValueFromText (cs::fxParam (fx(), i), "1") >= 0.f; };
             k.set = [this, i] (float v, const juce::ModifierKeys&)
             {
                 const int c_ = chain, s_ = slot;
@@ -1034,6 +1053,12 @@ struct FxSlotView : juce::Component
     {
         const int c = chain, s = slot;
         ctx.edit ([&] (cs::Project& p) { fn (p.chains[(size_t) c].slots[(size_t) s]); });
+    }
+
+    // the power key's tooltip says the state in words too
+    void showPower()
+    {
+        power.setTooltip (fx().on ? "Effect on (filled key): click to bypass it" : "Effect off, bypassed (hollow key): click to switch it on");
     }
 
     // A new effect with its defaults; None empties the slot.
@@ -1105,6 +1130,8 @@ struct FxSlotView : juce::Component
         const auto& f = fx();
         const bool has = used();
         if (has) picking = false;
+        showPower();
+        power.repaint();
         const auto& layout = cardLayout (f.type);
         title.label = cs::fxName (f.type);
         const bool dyn = has && f.type == cs::FxType::Dynamics, lfo = has && f.type == cs::FxType::Filter;
