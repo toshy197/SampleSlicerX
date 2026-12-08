@@ -18,7 +18,7 @@
 @page {
     size: A4;
     margin: 18mm 17mm 20mm 17mm;
-    @bottom-left { content: "SampleSlicerX User Manual 1.13.0"; font: 400 7.5pt Inter, sans-serif; color: #8a90a6; }
+    @bottom-left { content: "SampleSlicerX User Manual 1.13.3"; font: 400 7.5pt Inter, sans-serif; color: #8a90a6; }
     @bottom-right { content: counter(page); font: 600 8pt Inter, sans-serif; color: #8a90a6; }
 }
 @page :first { @bottom-left { content: none; } @bottom-right { content: none; } }

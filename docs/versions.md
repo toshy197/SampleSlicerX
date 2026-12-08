@@ -59,7 +59,8 @@ Names: ChopShop up to 1.6, Chopcorn 1.7 to 1.10, SampleSlicerX from 1.11. The re
 | 1.13.0 | 1f58685 | release-1.13.0 | 12-07 | Right-click typing, loop-panel trash asks, Apply Slicing closes, `<>` tab in the ruler row, square power key, short README, manual cut to 37 pages. The passes rename was rolled back | main + tag + release (zip + PDF), CI 47799501501 passed |
 
 | 1.13.1 | 40fdcc2 | release-1.13.1 | 12-08 | Transient and RMS slices start at the hit, not in the quiet sound before it | local |
-| 1.13.2 | (this commit) | release-1.13.2 | 12-08 | The owner still saw slices starting early: three began in the end of the note before. The search now starts at the gap before the hit | local |
+| 1.13.2 | 82b8378 | release-1.13.2 | 12-08 | The owner still saw slices starting early: three began in the end of the note before. The search now starts at the gap before the hit | local |
+| 1.13.3 | (this commit) | release-1.13.3 | 12-08 | A dragged cell moves by whole steps over its own place; Ctrl-drag copies; Ctrl+Z / Ctrl+Y undo and redo | local |
 
 Build folders 0.8.0 to 1.9.0 were deleted on 2026-12-06 to free drive E; the archives are all still there.
 

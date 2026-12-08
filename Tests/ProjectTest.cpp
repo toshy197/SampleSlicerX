@@ -293,6 +293,39 @@ static void testCellOps()
     sp.edit ([&] (Project& pr) { pr.pattern.cells[1].slide = 0.5f; pat::shuffleCell (pr, 1, rng); });
     CHECK (p.cells[1].slide == 0.f, "a new slice plays from its own place");
 
+    // 1.13.3: a cell moved or copied to a start step keeps its length where there is room
+    {
+        reset();                                                       // quarters at 0, 4, 8, 12
+        sp.edit ([] (Project& pr) { pat::deleteCell (pr, 2); });      // a gap at 8..11
+        const auto b = pat::refOf (sp.project, p.cells[1]);
+        int k = -1;
+        sp.edit ([&] (Project& pr) { k = pat::placeCell (pr.pattern, 1, 5, false); });
+        CHECK (k >= 0 && p.cells[(size_t) k].start == 5 && p.cells[(size_t) k].length == 4 && pat::cellAt (p, 4) < 0
+                   && pat::refOf (sp.project, p.cells[(size_t) k]) == b && wellFormed (sp.project),
+               "move a cell one step over its own place");
+        sp.edit ([&] (Project& pr) { k = pat::placeCell (pr.pattern, 1, 10, false); });
+        CHECK (k >= 0 && p.cells[(size_t) k].start == 10 && p.cells[(size_t) k].length == 2, "a moved cell is cut at the next cell");
+        sp.edit ([&] (Project& pr) { k = pat::placeCell (pr.pattern, 1, 2, false); });
+        CHECK (k == 1 && p.cells[1].start == 4 && p.cells[1].length == 2, "a start inside another cell goes to that cell's end");
+        sp.edit ([&] (Project& pr) { k = pat::placeCell (pr.pattern, 1, 8, true); });
+        CHECK (k == 2 && p.cells.size() == 4 && p.cells[1].start == 4 && p.cells[2].start == 8 && p.cells[2].length == 2
+                   && p.cells[2].pid == p.cells[1].pid && wellFormed (sp.project),
+               "a copy goes to the free place, the cell stays");
+        sp.edit ([&] (Project& pr) { k = pat::placeCell (pr.pattern, 1, 5, true); });
+        CHECK (k == -1 && p.cells.size() == 4, "a copy needs a free start");
+        sp.edit ([&] (Project& pr) { pr.pattern.cells[0].locked = true; k = pat::placeCell (pr.pattern, 0, 1, false); });
+        CHECK (k == -1 && p.cells[0].start == 0, "a locked cell does not move");
+        sp.edit ([&] (Project& pr) { k = pat::placeCell (pr.pattern, 0, 10, true); });
+        CHECK (k == 3 && p.cells[3].start == 10 && p.cells[3].length == 2 && ! p.cells[3].locked && p.cells[0].locked,
+               "a locked cell can be copied; the copy is not locked");
+        sp.edit ([&] (Project& pr) { k = pat::copyOnto (pr.pattern, 1, 4); });
+        CHECK (k == 4 && p.cells[4].pid == p.cells[1].pid && p.cells[4].start == 12 && p.cells[4].length == 4,
+               "ctrl onto another cell: it takes the sound, keeps its place");
+        const auto lockedRef = pat::refOf (sp.project, p.cells[0]);
+        sp.edit ([&] (Project& pr) { pr.pattern.cells[4].gainDb = -6.f; k = pat::copyOnto (pr.pattern, 4, 0); });
+        CHECK (k == 4 && pat::refOf (sp.project, p.cells[0]) == lockedRef && p.cells[0].gainDb == 0.f, "a locked cell is not overwritten");
+    }
+
     // /2 and x2: double and half speed, as in the original
     reset();
     sp.edit ([] (Project& pr) { pat::changeSpeed (pr, true); });

@@ -227,6 +227,20 @@ The design is `docs/superpowers/specs/2026-12-06-effects-1.10-design.md`, approv
 - **Closing during a stretch no longer waits for it** (review 2.4). The stretch goes through Signalsmith in pieces of 8192 input samples (about 0.2 s at 44.1 kHz) and asks before each whether the worker is stopping, and the worker asks between loops; a stretch cut off installs nothing. Measured in the processor test: closing in the middle of four 30 s loops took 7.2 s before (with 60 s loops), 2.9 ms now. Each piece maps onto its share of the output in proportion, rounded where pieces meet; the length is the same as before. The stretched audio was not compared sample by sample with 1.11's one-call stretch; every test that plays stretched audio passes.
 - **The tempo box** (the owner asked for it): with no tempo from a host, as in the Standalone, the tempo under Play is a box for the *Internal BPM* parameter, 40 to 240 BPM. Dragging moves it in whole BPM (0.5 BPM a pixel), Shift in tenths, the wheel one BPM a notch, and a double-click puts 130 back. While a host gives a tempo, the line shows the host's and cannot be edited, as before. Typing a number is not offered, like the other boxes.
 
+## Moving and copying cells, undo keys (1.13.3)
+
+- **A dragged cell follows the pointer by whole steps** (the owner could not move a cell one step to the right: the drop
+  fell inside the cell itself, and a drop in a gap put the start under the pointer). The start moves by the pointer's travel
+  rounded to steps; the cell keeps its length where there is room, its own place counts as free, a start inside another
+  cell goes to that cell's end, the length is cut at the next cell. An outline shows where it lands.
+- **Onto another cell it still swaps** (the owner chose to keep it over pushing or stopping).
+- **Ctrl-drag copies** (the owner asked). The copy follows the same rule but needs a free start; the cell stays. Ctrl onto
+  another cell gives that cell the sound (slice and settings), keeping its place. A locked cell can be copied; the copy is
+  not locked. Ctrl kept its meaning on the handles (every cell) and on the `<>` tab (move the slice). The lane's hint now
+  says "ctrl-drag: copy" instead of "ctrl-drag: every cell"; the handles' tooltips still say Ctrl means every cell.
+- **Ctrl+Z undo, Ctrl+Y and Ctrl+Shift+Z redo** (the owner asked), when the plugin window has the keys. A text field being
+  typed in keeps its own undo. Not tried in FL Studio, which may take the keys first.
+
 ## The owner's list for later, items 1 to 4 (1.13)
 
 - **Removing a loop in Loop settings asks first**, as the circles have since 1.11: the trash swaps the header's name and icons for *Delete "name"?* with Cancel and Delete. Delete removes the loop and closes Loop settings; the question goes away when another loop is shown or the panel closes. Undo brings the loop back.

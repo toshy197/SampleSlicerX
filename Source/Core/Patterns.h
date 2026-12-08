@@ -90,6 +90,14 @@ void swapCells (Project&, int a, int b);                     // contents move, p
 // Moves a cell's sound to `step`: onto another cell it swaps with it; into a gap the cell goes there,
 // as long as the gap allows. Returns the cell's new index (or `cell` when nothing moved).
 int moveCell (Project&, int cell, int step);
+// Moves a cell (or with `copy`, a copy of it) so it starts at `start`, keeping its length where there
+// is room. A moved cell's own place counts as free and a start inside another cell goes to that
+// cell's end; a copy needs a free start. The length is cut at the next cell. Locked cells do not
+// move but can be copied (the copy is not locked). Returns the new cell's index, or -1 if nothing changed.
+int placeCell (Pattern&, int cell, int start, bool copy);
+// Ctrl-drop onto another cell: it takes the cell's sound and keeps its place. Returns `to`, or
+// `from` when `to` is locked.
+int copyOnto (Pattern&, int from, int to);
 // How far Cell::slide can go for this cell, in beats: its slice's audio stays inside the loop.
 void slideRange (const Project&, const Cell&, float& lowest, float& highest);
 void copyToNext (Project&, int cell);

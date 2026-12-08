@@ -30,6 +30,8 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
     Zone zone = Zone::none, hoverZone = Zone::none;
     std::vector<float> downSlides;   // every cell's Cell::slide when a slide drag began
     int active = -1, dropStep = -1, hoverStep = -1;
+    int dropStart = -1;      // moving a cell's body: where its start would go
+    bool dropCopy = false;   // ... and whether Ctrl copies it
     juce::Point<float> downAt;
     float downValue = 0.f;
     float shownHead = -1.f, shownGate = 1.f;   // playhead and Gate macro, as last drawn
@@ -385,9 +387,22 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
         if (dropStep >= 0)
         {
             const int i = pat::cellAt (p, dropStep);
-            const auto r = i >= 0 ? cellBounds (i).withTop (kTop) : juce::Rectangle<float> (xOfStep (dropStep), kTop, w, h - kTop);
-            g.setColour (col::accent);
-            g.drawRect (r, 2.f);
+            if (dropStart >= 0 && (i < 0 || i == active))   // the moved (or copied) cell where it would land
+            {
+                auto t = p;
+                if (const int k = pat::placeCell (t, active, dropStart, dropCopy); k >= 0)
+                {
+                    const auto& c = t.cells[(size_t) k];
+                    g.setColour (col::accent);
+                    g.drawRect (juce::Rectangle<float> (xOfStep (c.start), kTop, (float) c.length * w, h - kTop), 2.f);
+                }
+            }
+            else
+            {
+                const auto r = i >= 0 ? cellBounds (i).withTop (kTop) : juce::Rectangle<float> (xOfStep (dropStep), kTop, w, h - kTop);
+                g.setColour (col::accent);
+                g.drawRect (r, 2.f);
+            }
         }
 
         // the playhead: a glow in the first slice colour (cyan), a line in the text colour and a head on top
@@ -426,7 +441,7 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
         switch (hoverZone)
         {
             case Zone::slide:    return "Drag: slide the audio" + dot + "Alt: every cell together" + dot + "Ctrl: move the slice" + dot + "double-click: back in place";
-            case Zone::body:     return "Click: hear it" + dot + "drag: move it (onto a cell: swap)" + dot + "double-click: cut on the grid" + dot + "right-click: lock";
+            case Zone::body:     return "Click: hear it" + dot + "drag: move it (onto a cell: swap)" + dot + "Ctrl-drag: copy" + dot + "double-click: cut on the grid" + dot + "right-click: lock";
             case Zone::leftEdge:
             case Zone::rightEdge: return "Drag: start or end of the cell";
             case Zone::fadeIn:   return "Fade in" + dot + "Ctrl: every cell" + dot + "double-click: none";
@@ -527,8 +542,10 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
                         pat::resizeCell (p, i, start, end - start);
                     });
                 break;
-            case Zone::body:
-                dropStep = stepAt (e.position.x);   // moving the cell: show the target
+            case Zone::body:   // the cell follows the pointer by whole steps; onto another cell it swaps (Ctrl: copies onto it)
+                dropStep = stepAt (e.position.x);
+                dropStart = c.start + juce::roundToInt (stepPos (e.position.x) - stepPos (downAt.x));
+                dropCopy = e.mods.isCommandDown();
                 repaint();
                 break;
             case Zone::slide:
@@ -575,8 +592,17 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
 
     void mouseUp (const juce::MouseEvent& e) override
     {
-        const bool moving = zone == Zone::body || (zone == Zone::slide && e.mods.isCommandDown());
-        if (moving && dropStep >= 0 && e.getDistanceFromDragStart() >= 3)
+        const bool dragged = dropStep >= 0 && e.getDistanceFromDragStart() >= 3;
+        if (zone == Zone::body && dragged)
+        {
+            const int from = active, onto = pat::cellAt (pattern(), dropStep), start = dropStart;
+            const bool copy = e.mods.isCommandDown();
+            if (onto >= 0 && onto != from)
+                ctx.edit ([&] (cs::Project& p) { ctx.selectedCell = copy ? pat::copyOnto (p.pattern, from, onto) : pat::moveCell (p, from, dropStep); });
+            else if (auto t = pattern(); pat::placeCell (t, from, start, copy) >= 0)
+                ctx.edit ([&] (cs::Project& p) { ctx.selectedCell = pat::placeCell (p.pattern, from, start, copy); });
+        }
+        else if (zone == Zone::slide && e.mods.isCommandDown() && dragged)   // Ctrl on the <> tab: move the slice
         {
             const int from = active, to = dropStep;
             if (pat::cellAt (pattern(), to) != from)
@@ -589,7 +615,7 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
             if (ref.valid()) ctx.proc.engine.player.preview (ref, (float) c.pitch, c.gainDb, c.bus1, c.bus2, c.skip, c.slide);
         }
         zone = Zone::none;
-        dropStep = -1;
+        dropStep = dropStart = -1;
         if (ctx.changed) ctx.changed();
     }
 
@@ -1460,7 +1486,7 @@ struct SequenceView : juce::Component
         const auto ref = c != nullptr ? pat::refOf (ctx.view, *c) : cs::SliceRef {};
         const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
         juce::String title ("SEQUENCE"), hint ("Double-click: cut on the grid or add" + dot + "right-click: lock" + dot
-                                               + "ctrl-drag: every cell" + dot + "wheel: zoom" + dot + "shift-wheel: scroll");
+                                               + "ctrl-drag: copy" + dot + "wheel: zoom" + dot + "shift-wheel: scroll");
         if (c != nullptr)
         {
             title = pat::refExists (ctx.view, ref) ? "SLICE " + juce::String (ref.slice + 1) + (ctx.view.loadedCount() > 1 ? dot + "LOOP " + juce::String (ref.loop + 1) : juce::String())

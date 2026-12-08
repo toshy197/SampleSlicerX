@@ -626,6 +626,31 @@ int main (int argc, char** argv)
         CHECK (patterns::refOf (view, view.pattern.cells[0]) == second && patterns::refOf (view, view.pattern.cells[1]) == first,
                "drag moves a cell onto another");
         {
+            // 1.13.3: the body follows the pointer by whole steps over its own place; Ctrl copies;
+            // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z undo and redo
+            const int at = cells[3].start, len = cells[3].length;
+            const size_t count = cells.size();
+            const float one = grid.stepWidth();
+            drag (grid, mid (3), mid (3).translated (one, 0.f));
+            CHECK (cells[3].start == at + 1 && cells[3].length == len, "drag a cell one step: it moves one step");
+            const auto ref = patterns::refOf (view, cells[3]);
+            drag (grid, mid (3), mid (3).translated (-one, 0.f), ModifierKeys (ModifierKeys::leftButtonModifier | ModifierKeys::commandModifier));
+            CHECK (cells.size() == count + 1 && cells[3].start == at && cells[4].start == at + 1
+                       && patterns::refOf (view, cells[3]) == ref && patterns::refOf (view, cells[4]) == ref,
+                   "ctrl-drag copies the cell, the cell stays");
+            const auto ctrl = ModifierKeys::commandModifier;
+            CHECK (editor->keyPressed (juce::KeyPress ('z', ctrl, 0)) && cells.size() == count, "Ctrl+Z undoes");
+            CHECK (editor->keyPressed (juce::KeyPress ('y', ctrl, 0)) && cells.size() == count + 1, "Ctrl+Y redoes");
+            editor->keyPressed (juce::KeyPress ('z', ctrl, 0));
+            CHECK (editor->keyPressed (juce::KeyPress ('z', ModifierKeys (ctrl | ModifierKeys::shiftModifier), 0)) && cells.size() == count + 1,
+                   "Ctrl+Shift+Z redoes");
+            editor->keyPressed (juce::KeyPress ('z', ctrl, 0));
+            editor->keyPressed (juce::KeyPress ('z', ctrl, 0));
+            CHECK (cells.size() == count && cells[3].start == at, "undo puts the cell back");
+            grid.mouseMove (mouse (grid, mid (3), mid (3), {}));
+            CHECK (grid.getTooltip().contains ("Ctrl-drag: copy"), "the cell says Ctrl copies");
+        }
+        {
             // the <> tab on the selected cell: drag slides the audio, Alt every cell, Ctrl moves the slice
             click (grid, mid (1));
             const auto tab = grid.slideTab (1).getCentre();

@@ -6,7 +6,7 @@
 
 **User Manual**
 
-Version 1.13.0 · December 2026
+Version 1.13.3 · December 2026
 
 Loop slicer and pattern sampler · VST3 and Standalone · Windows
 
@@ -56,7 +56,7 @@ Sequence hits play dry. A cell with BUS 1 or BUS 2 on also sends a copy to that 
 
 You need Windows 10 or 11 (64-bit) and either a VST3 host or the Standalone app. There is no macOS or Linux version.
 
-1. Unzip `SampleSlicerX-v1.13.0-Windows-VST3.zip`.
+1. Unzip `SampleSlicerX-v1.13.3-Windows-VST3.zip`.
 2. Copy the folder `SampleSlicerX.vst3` into `C:\Program Files\Common Files\VST3`.
 3. Start your DAW and rescan plugins if needed. SampleSlicerX loads as an instrument.
 
@@ -141,7 +141,7 @@ Rest the pointer on a control to read its tooltip.
 
 ### Undo and redo
 
-The footer buttons step through the last 60 actions. There is no keyboard shortcut. One drag is one step. The Performance macros, Out, MIDI only, the tempo box, the Rnd Pitch scale and the guide settings are not undoable.
+The footer buttons, or Ctrl + Z and Ctrl + Y (also Ctrl + Shift + Z) while the plugin window has the keyboard, step through the last 60 actions. One drag is one step. The Performance macros, Out, MIDI only, the tempo box, the Rnd Pitch scale and the guide settings are not undoable.
 
 ### Dropping files
 
@@ -398,7 +398,8 @@ Only the selected cell shows handles. A line on the left edge shows the slice co
 | Where | Action | Result |
 |---|---|---|
 | Cell | Click | Select and hear it |
-| Cell | Drag | Move it. Onto a cell: swap. Locked cells stay |
+| Cell | Drag | Move it by whole steps; its own place counts as free. Onto another cell: swap. Locked cells stay |
+| Cell | Ctrl + drag | Copy it to a free place. Onto another cell: that cell takes its sound |
 | Cell | Double-click | Cut at the nearest grid line (sounds the same until you edit a part) |
 | Cell | Right-click | Lock or unlock |
 | Edge | Drag | Change start or end |
@@ -746,6 +747,7 @@ The project holds the parameters above, the loops themselves (as 24-bit FLAC, so
 | Where | Gesture | Action |
 |---|---|---|
 | Window | Space | Play or stop while the DAW is stopped |
+| Window | Ctrl + Z / Ctrl + Y | Undo / redo (Ctrl + Shift + Z redoes too) |
 | Any value | Shift + drag | Fine |
 | Any value | Double-click | Default |
 | Any value | Right-click | Type it |
@@ -753,7 +755,8 @@ The project holds the parameters above, the loops themselves (as 24-bit FLAC, so
 | Circle | Drop a file | Replace the loop |
 | Sequence | Right-click | Lock |
 | Sequence | Double-click | Cut a cell, or add one in a gap |
-| Sequence | Ctrl + edit | Every cell |
+| Sequence | Ctrl + drag a cell | Copy it |
+| Sequence | Ctrl + drag a handle | Every cell |
 | Sequence | Alt + drag `<>` | Slide every cell |
 | Sequence | Delete | Remove the cell |
 | Slice strip | Double-click | Add or remove a marker |

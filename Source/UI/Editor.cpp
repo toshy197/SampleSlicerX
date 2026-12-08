@@ -477,6 +477,20 @@ void ChopShopEditor::timerCallback()
 // left alone: JUCE passes keys nobody used on to the host window, so the DAW's own Space works.
 bool ChopShopEditor::keyPressed (const juce::KeyPress& k)
 {
+    // Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo, while the plugin window has the keys (a text field
+    // being typed in keeps its own undo)
+    const auto ctrl = juce::ModifierKeys::commandModifier, shift = juce::ModifierKeys::shiftModifier;
+    const bool undo = k == juce::KeyPress ('z', ctrl, 0);
+    const bool redo = k == juce::KeyPress ('y', ctrl, 0) || k == juce::KeyPress ('z', juce::ModifierKeys (ctrl | shift), 0);
+    if (undo || redo)
+    {
+        auto& shared = root->ctx.proc.shared;
+        if (undo && shared.canUndo()) shared.undo();
+        if (redo && shared.canRedo()) shared.redo();
+        root->ctx.sync();
+        return true;
+    }
+
     if (k != juce::KeyPress::spaceKey || root->ctx.proc.isHostPlaying()) return false;
     root->togglePlay();
     return true;

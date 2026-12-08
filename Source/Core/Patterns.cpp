@@ -873,6 +873,52 @@ int moveCell (Project& pr, int i, int step)
     return cellAt (p, step);
 }
 
+int placeCell (Pattern& p, int i, int start, bool copy)
+{
+    const int n = (int) p.cells.size(), total = p.totalSteps();
+    if (i < 0 || i >= n) return -1;
+    const Cell src = p.cells[(size_t) i];
+    if ((! copy && src.locked) || (copy && n >= kMaxCells)) return -1;
+
+    auto otherAt = [&] (int step)
+    {
+        for (int k = 0; k < n; ++k)
+            if ((copy || k != i) && step >= p.cells[(size_t) k].start && step < p.cells[(size_t) k].endStep()) return k;
+        return -1;
+    };
+    start = juce::jlimit (0, total - 1, start);
+    if (const int o = otherAt (start); o >= 0)
+    {
+        if (copy) return -1;
+        start = p.cells[(size_t) o].endStep();
+        if (start >= total || otherAt (start) >= 0) return -1;
+    }
+    if (! copy && start == src.start) return -1;
+
+    int end = total;
+    for (int k = 0; k < n; ++k)
+        if ((copy || k != i) && p.cells[(size_t) k].start > start) end = juce::jmin (end, p.cells[(size_t) k].start);
+    Cell c = src;
+    c.start = start;
+    c.length = juce::jmin (src.length, end - start);
+    c.offset = 0.f;
+    if (copy) c.locked = false;
+    else p.cells.erase (p.cells.begin() + i);
+    p.cells.push_back (c);
+    p.preset = -1;
+    sanitize (p);
+    return cellAt (p, start);
+}
+
+int copyOnto (Pattern& p, int from, int to)
+{
+    const int n = (int) p.cells.size();
+    if (from < 0 || to < 0 || from >= n || to >= n || from == to || p.cells[(size_t) to].locked) return from;
+    copyModifiers (p.cells[(size_t) from], p.cells[(size_t) to]);
+    p.preset = -1;
+    return to;
+}
+
 void slideRange (const Project& pr, const Cell& c, float& lowest, float& highest)
 {
     lowest = highest = 0.f;

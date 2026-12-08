@@ -45,7 +45,7 @@ Drag to DAW renders the sequence (played once or repeated ×2, ×4, ×8; called 
 - Review 1.5 (left by the owner): drag render on the message thread.
 - Review 2.5 (left by the owner): library scan in the processor constructor.
 - Review 1.6 (kept, documented): every drag leaves a `ChopShop_*.wav` in `%TEMP%`.
-- Not checked: every DAW reporting its play head while stopped; dragging a file out to every DAW; the 1.12 closing of FL Studio during a long stretch.
+- Not checked: Ctrl+Z / Ctrl+Y inside FL Studio (whether the plugin window gets them before FL, 1.13.3); every DAW reporting its play head while stopped; dragging a file out to every DAW; the 1.12 closing of FL Studio during a long stretch.
 
 ## Past bugs
 

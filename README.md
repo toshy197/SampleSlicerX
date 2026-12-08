@@ -17,7 +17,7 @@
 <p align="center">
   <a href="https://github.com/toshy197/SampleSlicerX/releases/latest"><b>Download</b></a> •
   <a href="docs/manual/SampleSlicerX-Manual.md"><b>User Manual</b></a> •
-  <a href="docs/manual/SampleSlicerX-Manual-1.13.0.pdf"><b>Manual (PDF)</b></a>
+  <a href="docs/manual/SampleSlicerX-Manual-1.13.3.pdf"><b>Manual (PDF)</b></a>
 </p>
 
 ---

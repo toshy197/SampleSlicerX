@@ -15,7 +15,7 @@ toggles the internal Play when the DAW is not playing.
 |---|---|
 | `UI/Theme.h` | `Theme` (colours, `light`), `makeTheme`, `themes()`, `setTheme`, `activeTheme`; `col::` colours (references into `activeTheme`); fonts `pt (size, Weight, tracking)` and `drawLabel`; `LookAndFeel` (popup menus and tooltips in theme colours); widgets `Btn`, `Toggle`, `Drag` (value box or ring: `style`, `pixels`, `steps`, `def`, `get` / `set` / `show`, `begin` / `end` gestures; wheel moves one step; since 1.13 `typed` / `typable` / `canType`: right-click opens `entry`, a `juce::TextEditor`, and `finishTyping` applies it as a Shift drag; the field is deleted later through `retired`), `Overlay`, `Popover`; `Context` |
 | `UI/Icons.h` | Icon names for `Resources/icons/*.svg` and the loader |
-| `UI/Editor.h/.cpp` | `Backdrop` (stars, or a theme's halftone field cached at the pixel scale), `LoopInfo`, `AddSample`, `TabBtn`, `Root` (layout, file drops, drag container), `ChopShopEditor` (scale from settings, 30 Hz timer, `keyPressed` for Space) |
+| `UI/Editor.h/.cpp` | `Backdrop` (stars, or a theme's halftone field cached at the pixel scale), `LoopInfo`, `AddSample`, `TabBtn`, `Root` (layout, file drops, drag container), `ChopShopEditor` (scale from settings, 30 Hz timer, `keyPressed` for Space, and since 1.13.3 Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z) |
 | `UI/TopBar.h` | `DragAudioButton`, `ThemeChip`, `SettingsPanel` (display, theme, about; sizes 50–300 %; Animations), `GuidePanel`, `Switch`, `TopBar` (the tempo box `tempo` shown while `tempoFromHost()` is false, `bpmArea()`) |
 | `Resources/fonts/` | Inter, Pixelify Sans (titles, 17 pt and up), Departure Mono (wordmark and values) |
 
