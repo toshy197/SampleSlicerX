@@ -46,27 +46,42 @@ Frames energyFrames (const std::vector<float>& x)
     return f;
 }
 
-// Walk forward from a detected frame to the first sample that actually rises, then back up a touch
-// so the attack isn't clipped. The threshold also clears the loudest of what sounds before the rise:
-// over a steady synth or a tail at a fifth of the hit, 15 % of the peak alone landed up to 18 ms early.
+// Find where the hit at a detected frame starts. The search begins at the quietest moment before the
+// rise (the gap after the last sound), and the threshold also clears the loudest of what sounds from
+// there to the rise. 15 % of the peak alone landed in a steady synth under the hit (1.13.0), and a
+// search from 768 samples back landed in the end of the note before (1.13.1), up to 20 ms early.
+// The start then backs up a touch so the attack isn't clipped.
 int refineOnset (const std::vector<float>& x, int frame, int lowerBound)
 {
+    constexpr int blk = 32;
     const int n = (int) x.size();
     const int a = std::max (lowerBound, frame * kHop - 3 * kHop);
     const int b = std::min (n, frame * kHop + 2 * kWin);
-    if (b <= a) return std::max (0, std::min (a, n - 1));
-    const int pre = std::max (a + 32, frame * kHop - kHop);   // up to frame - 1, ahead of the rise
-    float m = 0.f, before = 0.f;
-    for (int i = a; i < b; ++i)
+    const int blocks = (b - a) / blk;
+    if (blocks < 3) return std::max (0, std::min (a, n - 1));
+
+    auto peakOf = [&] (int k)
     {
-        const float v = std::abs (x[(size_t) i]);
-        m = std::max (m, v);
-        if (i < pre) before = std::max (before, v);
-    }
+        float p = 0.f;
+        for (int i = a + k * blk; i < a + (k + 1) * blk; ++i) p = std::max (p, std::abs (x[(size_t) i]));
+        return p;
+    };
+    float m = 0.f;
+    for (int k = 0; k < blocks; ++k) m = std::max (m, peakOf (k));
     if (m <= 0.f) return a;
+
+    const int pre = juce::jlimit (1, blocks - 1, (frame * kHop - kHop - a) / blk);   // blocks before frame - 1
+    int quiet = 0;
+    for (int k = 1; k < pre; ++k)
+        if (peakOf (k) < peakOf (quiet)) quiet = k;
+    float before = 0.f;
+    for (int k = quiet; k < pre; ++k) before = std::max (before, peakOf (k));
+
     const float threshold = std::max (0.15f * m, std::min (0.5f * m, 1.5f * before));
-    int i = a;
+    const int from = a + quiet * blk;
+    int i = from;
     while (i < b && std::abs (x[(size_t) i]) < threshold) ++i;
+    if (i >= b) i = from;
     return std::max (lowerBound, i - 48);
 }
 

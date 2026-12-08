@@ -114,6 +114,30 @@ static void testSlicing()
                      (int) r.starts.size(), worst * 1000.0 / kTestSr);
         CHECK (all && worst < (int) (0.003 * kTestSr), "transient: slices start at the hit over a steady sound");
     }
+
+    // Notes whose body runs until 12 ms before the next hit, then a softer gap: the slice must start at
+    // the hit, not in the end of the previous note (1.13.1 started up to 20 ms early there).
+    {
+        const int n = (int) (2.0 * kTestSr), step = n / 9, first = 3000, g = (int) (0.012 * kTestSr);
+        juce::AudioBuffer<float> notes (1, n);
+        notes.clear();
+        juce::Random rnd (3);
+        auto noise = [&] (float amp) { return amp * (2.f * rnd.nextFloat() - 1.f); };
+        for (int k = 0; k < 8; ++k)
+            for (int t = 0; t < step && first + k * step + t < n; ++t)
+                notes.setSample (0, first + k * step + t, t < 900 ? noise (1.f) : noise (t < step - g ? 0.55f : 0.3f));
+        r = detectSlices (notes, kTestSr, {}, 120.0);
+        int worst = 0;
+        for (size_t i = 1; i < r.starts.size(); ++i)
+        {
+            int nearest = n;
+            for (int k = 0; k < 8; ++k) nearest = juce::jmin (nearest, std::abs (r.starts[i] - (first + k * step)));
+            worst = juce::jmax (worst, nearest);
+        }
+        std::printf ("notes with a gap: %d slices, worst start %.1f ms from its hit\n",
+                     (int) r.starts.size(), worst * 1000.0 / kTestSr);
+        CHECK (r.starts.size() >= 3 && worst < (int) (0.003 * kTestSr), "transient: slices start at the hit, not in the note before");
+    }
 }
 
 static void testTempoAndKey()

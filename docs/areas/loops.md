@@ -45,7 +45,7 @@ Playback uses `source` while `processed` is null.
 
 ## Tests
 
-- `CoreTest`: `testSlicing` (since 1.13.1 also hits over a steady sound: each slice within 3 ms of its hit), `testTempoAndKey`, `testStretch`.
+- `CoreTest`: `testSlicing` (since 1.13.1 hits over a steady sound, since 1.13.2 notes with a 12 ms gap before the next hit: each slice within 3 ms of its hit), `testTempoAndKey`, `testStretch`.
 - `ProjectTest`: `testLoading`, `testKeyMatching`, `testMoveMarker`, `testMarkersAndUndo`, `testProcessed`.
 - `ProcessorTest`: `testLibrary`, `testWorkerStopsQuickly`.
 - `UiTest`: library (`02_*`, `03_library`), circles (`07c_three_circles`, `07d_four_circles`, `08a_hover_slice`, `08b_delete_question`, `08b_key`), loop settings per mode (`09`–`11d`), slice start and strip zoom (`11a`, `11b`).
@@ -60,7 +60,9 @@ Playback uses `source` while `processed` is null.
 - Transient and RMS slices started up to 18 ms before the hit when a steady sound (a synth bed, a tail) was
   above 15 % of the hit's peak: `refineOnset` took the first sample over 15 % of the peak, which lay in that
   sound. Since 1.13.1 the threshold also clears 1.5 times the loudest sample before the rise. Seen on the
-  owner's synth loop (22 of 23 slices). A soft note followed by a loud one with a slow attack is still one
+  owner's synth loop (22 of 23 slices). 1.13.1 still started three of them in the end of the note before
+  (the search began 768 samples back, inside that note); since 1.13.2 the search starts at the quietest
+  32-sample block before the rise and the threshold uses what sounds from there on. A soft note followed by a loud one with a slow attack is still one
   slice at Sensitivity 0.5 (the loud one rises over three frames); a higher Sensitivity splits them.
 - Closing during a long stretch waited up to 20 s (review 2.4): fixed in 1.12.
 - *Added* in the library matched names, not paths; failed loads were silent (review 4.3): fixed in 1.5.

@@ -58,7 +58,8 @@ Names: ChopShop up to 1.6, Chopcorn 1.7 to 1.10, SampleSlicerX from 1.11. The re
 | 1.12.0 docs | 1514248, 33b6071, cc2c38b | main | 12-07 | User manual (Markdown + PDF), `docs/areas/` | main; PDF on the v1.12.0 release |
 | 1.13.0 | 1f58685 | release-1.13.0 | 12-07 | Right-click typing, loop-panel trash asks, Apply Slicing closes, `<>` tab in the ruler row, square power key, short README, manual cut to 37 pages. The passes rename was rolled back | main + tag + release (zip + PDF), CI 47799501501 passed |
 
-| 1.13.1 | (this commit) | release-1.13.1 | 12-08 | Transient and RMS slices start at the hit, not in the quiet sound before it | local |
+| 1.13.1 | 40fdcc2 | release-1.13.1 | 12-08 | Transient and RMS slices start at the hit, not in the quiet sound before it | local |
+| 1.13.2 | (this commit) | release-1.13.2 | 12-08 | The owner still saw slices starting early: three began in the end of the note before. The search now starts at the gap before the hit | local |
 
 Build folders 0.8.0 to 1.9.0 were deleted on 2026-12-06 to free drive E; the archives are all still there.
 
