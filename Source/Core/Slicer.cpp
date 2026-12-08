@@ -47,18 +47,26 @@ Frames energyFrames (const std::vector<float>& x)
 }
 
 // Walk forward from a detected frame to the first sample that actually rises, then back up a touch
-// so the attack isn't clipped.
+// so the attack isn't clipped. The threshold also clears the loudest of what sounds before the rise:
+// over a steady synth or a tail at a fifth of the hit, 15 % of the peak alone landed up to 18 ms early.
 int refineOnset (const std::vector<float>& x, int frame, int lowerBound)
 {
     const int n = (int) x.size();
     const int a = std::max (lowerBound, frame * kHop - 3 * kHop);
-    const int b = std::min (n, frame * kHop + kWin);
+    const int b = std::min (n, frame * kHop + 2 * kWin);
     if (b <= a) return std::max (0, std::min (a, n - 1));
-    float m = 0.f;
-    for (int i = a; i < b; ++i) m = std::max (m, std::abs (x[(size_t) i]));
+    const int pre = std::max (a + 32, frame * kHop - kHop);   // up to frame - 1, ahead of the rise
+    float m = 0.f, before = 0.f;
+    for (int i = a; i < b; ++i)
+    {
+        const float v = std::abs (x[(size_t) i]);
+        m = std::max (m, v);
+        if (i < pre) before = std::max (before, v);
+    }
     if (m <= 0.f) return a;
+    const float threshold = std::max (0.15f * m, std::min (0.5f * m, 1.5f * before));
     int i = a;
-    while (i < b && std::abs (x[(size_t) i]) < 0.15f * m) ++i;
+    while (i < b && std::abs (x[(size_t) i]) < threshold) ++i;
     return std::max (lowerBound, i - 48);
 }
 

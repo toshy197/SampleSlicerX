@@ -91,6 +91,29 @@ static void testSlicing()
     juce::AudioBuffer<float> tiny (2, 10);
     tiny.clear();
     CHECK (detectSlices (tiny, kTestSr, {}, 120.0).starts.size() == 1, "tiny buffer: single slice");
+
+    // Hits over a steady sound at a fifth of their level (a synth loop): each slice must start at
+    // its hit, not up to 18 ms before it in the quiet sound (1.13.0 did, on the owner's loop).
+    {
+        const int n = (int) (2.0 * kTestSr), gap = n / 8, first = 3000;
+        juce::AudioBuffer<float> bed (1, n);
+        juce::Random rnd (7);
+        for (int i = 0; i < n; ++i)
+        {
+            float v = 0.2f * (2.f * rnd.nextFloat() - 1.f);
+            const int k = (i - first) / gap, t = (i - first) % gap;
+            if (i >= first && k < 8) v += (2.f * rnd.nextFloat() - 1.f) * std::exp (-(float) t / (0.08f * (float) kTestSr));
+            bed.setSample (0, i, v);
+        }
+        r = detectSlices (bed, kTestSr, {}, 120.0);
+        int worst = 0;
+        bool all = (int) r.starts.size() == 9;
+        for (int k = 0; all && k < 8; ++k)
+            worst = juce::jmax (worst, std::abs (r.starts[(size_t) k + 1] - (first + k * gap)));
+        std::printf ("hits over a bed: %d slices, worst start %.1f ms from its hit\n",
+                     (int) r.starts.size(), worst * 1000.0 / kTestSr);
+        CHECK (all && worst < (int) (0.003 * kTestSr), "transient: slices start at the hit over a steady sound");
+    }
 }
 
 static void testTempoAndKey()
