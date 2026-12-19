@@ -171,6 +171,44 @@ static void testStereoSlicing()
     }
 }
 
+// Keep time constants comparable at double and quad sample rates. A 512-sample
+// window at 192 kHz sees only 2.7 ms of a steady 55 Hz tone.
+static void testOnsetTiming()
+{
+    for (const double sr : { 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0 })
+    {
+        const int n = juce::roundToInt (0.48 * sr);
+        juce::AudioBuffer<float> tone (1, n);
+        auto fill = [&] (double hz, double rise)
+        {
+            for (int i = 0; i < n; ++i)
+            {
+                const double t = i / sr;
+                const double amp = rise > 0 ? std::pow (5.0, juce::jlimit (0.0, 1.0, (t - 0.14) / rise)) : 1.0;
+                tone.setSample (0, i, (float) (0.16 * amp * std::sin (kTwoPi * hz * t)));
+            }
+        };
+
+        SliceSettings s;
+        fill (55.0, 0.0);
+        CHECK (detectSlices (tone, sr, s, 120.0).starts.size() == 1,
+               "transient: sustained A1 has no extra markers at default sensitivity");
+        s.sensitivity = 0.9f;
+        CHECK (detectSlices (tone, sr, s, 120.0).starts.size() == 1,
+               "transient: sustained A1 stays uncut at high sensitivity");
+        fill (500.0, 0.020);
+        s.sensitivity = 0.75f;
+        auto r = detectSlices (tone, sr, s, 120.0);
+        CHECK (r.starts.size() == 2 && r.starts[1] / sr > 0.137 && r.starts[1] / sr < 0.16,
+               "transient: a 20 ms rise stays detectable at the same sensitivity");
+        fill (500.0, 0.001);
+        s.sensitivity = 0.5f;
+        r = detectSlices (tone, sr, s, 120.0);
+        CHECK (r.starts.size() == 2 && std::abs (r.starts[1] / sr - 0.14) < 0.003,
+               "transient: fast attack remains within 3 ms at every rate");
+    }
+}
+
 static void testTempoAndKey()
 {
     CHECK (std::abs (estimateBpm ((int) (2.0 * kTestSr), kTestSr) - 120.0) < 0.01, "bpm: 1 bar of 120");
@@ -273,6 +311,7 @@ int main()
 {
     testSlicing();
     testStereoSlicing();
+    testOnsetTiming();
     testTempoAndKey();
     testStretch();
     return testResult();

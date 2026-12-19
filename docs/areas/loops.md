@@ -42,11 +42,13 @@ Playback uses `source` while `processed` is null.
 - The worker and library threads must stop promptly: check `threadShouldExit` inside long work.
 - Every buffer swap goes through `commit()`, which retires old buffers; `collectGarbage` frees them only when nothing else holds them (`use_count == 1`). The audio thread never frees audio.
 - Transient and RMS use the RMS magnitude across channels at each sample. Opposite-polarity hits retain their energy. Key detection keeps its signed mono input. Existing saved markers stay in place until a reslice.
+- `OnsetWindow` scales the hop, energy window, refinement block and pre-roll together at double and quad rates. At 44.1 and 48 kHz these stay at 256, 512, 32 and 48 samples. The minimum slice length is still 256 source frames.
 - Slicing settings change only on *Apply Slicing* (markers and range handles excepted).
 
 ## Tests
 
 - `CoreTest`: `testSlicing` (since 1.13.1 hits over a steady sound, since 1.13.2 notes with a 12 ms gap before the next hit: each slice within 3 ms of its hit), `testStereoSlicing` (alternating polarity and inverted stereo ranges at 44.1, 48 and 96 kHz), `testTempoAndKey`, `testStretch`.
+- `testOnsetTiming` in `CoreTest` checks a sustained 55 Hz tone and 1 ms and 20 ms attacks at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. The slow rise test uses sensitivity 0.75. The separate default-sensitivity issue in the backlog remains open.
 - `ProjectTest`: `testLoading`, `testKeyMatching`, `testMoveMarker`, `testMarkersAndUndo`, `testProcessed`.
 - `ProcessorTest`: `testLibrary`, `testWorkerStopsQuickly`.
 - `UiTest`: library (`02_*`, `03_library`), circles (`07c_three_circles`, `07d_four_circles`, `08a_hover_slice`, `08b_delete_question`, `08b_key`), loop settings per mode (`09`–`11d`), slice start and strip zoom (`11a`, `11b`).

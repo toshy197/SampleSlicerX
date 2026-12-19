@@ -7,8 +7,17 @@ namespace cs
 {
 namespace
 {
-constexpr int kHop = 256;
-constexpr int kWin = 512;
+// Preserve the original 44.1/48 kHz timing at their multiples. A fixed window
+// gets too short to follow a slow attack or average a bass cycle at high rates.
+struct OnsetWindow
+{
+    explicit OnsetWindow (double sr)
+        : scale (juce::jlimit (1, 16, juce::roundToInt (sr / 48000.0))) {}
+
+    const int scale;
+    const int hop = 256 * scale;
+    const int size = 512 * scale;
+};
 
 struct Onset { int sample; float score; };
 
@@ -47,19 +56,19 @@ std::vector<float> sliceSignal (const juce::AudioBuffer<float>& audio, int from,
 
 struct Frames { std::vector<float> e; float peak = 0.f; };
 
-Frames energyFrames (const std::vector<float>& x)
+Frames energyFrames (const std::vector<float>& x, const OnsetWindow& window)
 {
     Frames f;
     const int n = (int) x.size();
-    if (n < kWin) return f;
-    const int frames = (n - kWin) / kHop + 1;
+    if (n < window.size) return f;
+    const int frames = (n - window.size) / window.hop + 1;
     f.e.resize ((size_t) frames);
     for (int i = 0; i < frames; ++i)
     {
         double s = 0.0;
-        const float* p = x.data() + (size_t) i * kHop;
-        for (int k = 0; k < kWin; ++k) s += (double) p[k] * p[k];
-        f.e[(size_t) i] = (float) (s / kWin);
+        const float* p = x.data() + (size_t) i * window.hop;
+        for (int k = 0; k < window.size; ++k) s += (double) p[k] * p[k];
+        f.e[(size_t) i] = (float) (s / window.size);
         f.peak = std::max (f.peak, f.e[(size_t) i]);
     }
     return f;
@@ -70,12 +79,12 @@ Frames energyFrames (const std::vector<float>& x)
 // there to the rise. 15 % of the peak alone landed in a steady synth under the hit (1.13.0), and a
 // search from 768 samples back landed in the end of the note before (1.13.1), up to 20 ms early.
 // The start then backs up a touch so the attack isn't clipped.
-int refineOnset (const std::vector<float>& x, int frame, int lowerBound)
+int refineOnset (const std::vector<float>& x, int frame, int lowerBound, const OnsetWindow& window)
 {
-    constexpr int blk = 32;
+    const int blk = 32 * window.scale;
     const int n = (int) x.size();
-    const int a = std::max (lowerBound, frame * kHop - 3 * kHop);
-    const int b = std::min (n, frame * kHop + 2 * kWin);
+    const int a = std::max (lowerBound, frame * window.hop - 3 * window.hop);
+    const int b = std::min (n, frame * window.hop + 2 * window.size);
     const int blocks = (b - a) / blk;
     if (blocks < 3) return std::max (0, std::min (a, n - 1));
 
@@ -89,7 +98,7 @@ int refineOnset (const std::vector<float>& x, int frame, int lowerBound)
     for (int k = 0; k < blocks; ++k) m = std::max (m, peakOf (k));
     if (m <= 0.f) return a;
 
-    const int pre = juce::jlimit (1, blocks - 1, (frame * kHop - kHop - a) / blk);   // blocks before frame - 1
+    const int pre = juce::jlimit (1, blocks - 1, (frame * window.hop - window.hop - a) / blk);   // blocks before frame - 1
     int quiet = 0;
     for (int k = 1; k < pre; ++k)
         if (peakOf (k) < peakOf (quiet)) quiet = k;
@@ -101,12 +110,12 @@ int refineOnset (const std::vector<float>& x, int frame, int lowerBound)
     int i = from;
     while (i < b && std::abs (x[(size_t) i]) < threshold) ++i;
     if (i >= b) i = from;
-    return std::max (lowerBound, i - 48);
+    return std::max (lowerBound, i - 48 * window.scale);
 }
 
-std::vector<Onset> findOnsets (const std::vector<float>& x, float minRiseDb, int minGap)
+std::vector<Onset> findOnsets (const std::vector<float>& x, float minRiseDb, int minGap, const OnsetWindow& window)
 {
-    auto fr = energyFrames (x);
+    auto fr = energyFrames (x, window);
     const int F = (int) fr.e.size();
     if (F < 4 || fr.peak <= 1.0e-9f) return {};
 
@@ -136,13 +145,13 @@ std::vector<Onset> findOnsets (const std::vector<float>& x, float minRiseDb, int
         if (! isMax) continue;
 
         const int lb = out.empty() ? 0 : out.back().sample + 1;
-        const int s = refineOnset (x, f, lb);
+        const int s = refineOnset (x, f, lb, window);
         if (! out.empty() && s - out.back().sample < minGap)
         {
             if (v > out.back().score)
             {
                 const int lb2 = out.size() > 1 ? out[out.size() - 2].sample + 1 : 0;
-                out.back() = { refineOnset (x, f, lb2), v };
+                out.back() = { refineOnset (x, f, lb2, window), v };
             }
             continue;
         }
@@ -152,9 +161,9 @@ std::vector<Onset> findOnsets (const std::vector<float>& x, float minRiseDb, int
 }
 
 // One slice wherever the level climbs back over a gate.
-std::vector<Onset> rmsOnsets (const std::vector<float>& x, float sensitivity, int minGap)
+std::vector<Onset> rmsOnsets (const std::vector<float>& x, float sensitivity, int minGap, const OnsetWindow& window)
 {
-    auto fr = energyFrames (x);
+    auto fr = energyFrames (x, window);
     const int F = (int) fr.e.size();
     if (F < 4 || fr.peak <= 1.0e-9f) return {};
 
@@ -170,7 +179,7 @@ std::vector<Onset> rmsOnsets (const std::vector<float>& x, float sensitivity, in
         {
             isOpen = true;
             const int lb = out.empty() ? 0 : out.back().sample + 1;
-            const int s = refineOnset (x, f, lb);
+            const int s = refineOnset (x, f, lb, window);
             if (out.empty() || s - out.back().sample >= minGap)
                 out.push_back ({ s, r });
         }
@@ -241,7 +250,7 @@ SliceResult detectSlices (const juce::AudioBuffer<float>& audio, double sr, cons
                 // 2 % slack so hits that sit exactly one note apart survive onset jitter
                 minGap = (int) (0.98 * sr * 60.0 / bpm * 4.0 / note);
             }
-            auto on = findOnsets (sliceSignal (audio, from, to), juce::jmap (sens, 14.f, 3.f), minGap);
+            auto on = findOnsets (sliceSignal (audio, from, to), juce::jmap (sens, 14.f, 3.f), minGap, OnsetWindow (sr));
             if (s.minGap > 0)
                 on.erase (std::remove_if (on.begin(), on.end(), [&] (const Onset& o) { return o.sample < minGap; }), on.end());
             keepStrongest (on, (size_t) kMaxSlices - 1);
@@ -250,7 +259,7 @@ SliceResult detectSlices (const juce::AudioBuffer<float>& audio, double sr, cons
         }
         case SliceMode::Rms:
         {
-            auto on = rmsOnsets (sliceSignal (audio, from, to), sens, (int) (0.03 * sr));
+            auto on = rmsOnsets (sliceSignal (audio, from, to), sens, (int) (0.03 * sr), OnsetWindow (sr));
             keepStrongest (on, (size_t) kMaxSlices - 1);
             for (auto& o : on) found.push_back (o.sample);
             break;
