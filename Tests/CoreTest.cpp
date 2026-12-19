@@ -140,6 +140,37 @@ static void testSlicing()
     }
 }
 
+// Polarity is inaudible to a single channel's energy detector. A mono fold-down loses
+// even-numbered hits here completely, leaving only the odd-numbered ones.
+static void testStereoSlicing()
+{
+    for (const double sr : { 44100.0, 48000.0, 96000.0 })
+    {
+        const auto ref = makeHits (8, 2.0, sr);
+        const int step = ref->length() / 8;
+        auto stereo = ref->audio;
+        for (int i = 0; i < 8; i += 2)
+            stereo.applyGain (1, i * step, step, -1.f);
+        for (const auto mode : { SliceMode::Transient, SliceMode::Rms })
+        {
+            SliceSettings settings;
+            settings.mode = mode;
+            const auto mono = detectSlices (ref->audio, sr, settings, 120.0);
+            const auto mixed = detectSlices (stereo, sr, settings, 120.0);
+            CHECK (onHits (mono, 8, step) && mixed.starts == mono.starts && mixed.end == mono.end,
+                   "stereo: alternating polarity preserves every hit and its position");
+            settings.rangeStart = 0.5;
+            settings.rangeEnd = 1.5;
+            auto inverted = ref->audio;
+            inverted.applyGain (1, 0, inverted.getNumSamples(), -1.f);
+            const auto range = detectSlices (inverted, sr, settings, 120.0);
+            CHECK (range.starts == detectSlices (ref->audio, sr, settings, 120.0).starts
+                   && range.starts.size() == 4 && range.end == 6 * step,
+                   "stereo: opposite channels do not cancel in a subrange");
+        }
+    }
+}
+
 static void testTempoAndKey()
 {
     CHECK (std::abs (estimateBpm ((int) (2.0 * kTestSr), kTestSr) - 120.0) < 0.01, "bpm: 1 bar of 120");
@@ -241,6 +272,7 @@ static void testStretch()
 int main()
 {
     testSlicing();
+    testStereoSlicing();
     testTempoAndKey();
     testStretch();
     return testResult();

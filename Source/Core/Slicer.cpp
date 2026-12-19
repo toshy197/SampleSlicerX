@@ -26,6 +26,25 @@ std::vector<float> toMono (const juce::AudioBuffer<float>& a, int from, int to)
     return m;
 }
 
+// Analysis only. Averaging signed samples can erase a wide hit. The frame detector
+// needs power, and refineOnset needs magnitude, so use the RMS across channels.
+// Key detection still uses the signed waveform for its FFT.
+std::vector<float> sliceSignal (const juce::AudioBuffer<float>& audio, int from, int to)
+{
+    const int channels = audio.getNumChannels();
+    if (channels < 2) return toMono (audio, from, to);
+
+    std::vector<float> magnitude ((size_t) (to - from), 0.f);
+    for (int ch = 0; ch < channels; ++ch)
+    {
+        const auto* samples = audio.getReadPointer (ch, from);
+        for (size_t i = 0; i < magnitude.size(); ++i)
+            magnitude[i] += samples[i] * samples[i];
+    }
+    for (auto& v : magnitude) v = std::sqrt (v / (float) channels);
+    return magnitude;
+}
+
 struct Frames { std::vector<float> e; float peak = 0.f; };
 
 Frames energyFrames (const std::vector<float>& x)
@@ -222,7 +241,7 @@ SliceResult detectSlices (const juce::AudioBuffer<float>& audio, double sr, cons
                 // 2 % slack so hits that sit exactly one note apart survive onset jitter
                 minGap = (int) (0.98 * sr * 60.0 / bpm * 4.0 / note);
             }
-            auto on = findOnsets (toMono (audio, from, to), juce::jmap (sens, 14.f, 3.f), minGap);
+            auto on = findOnsets (sliceSignal (audio, from, to), juce::jmap (sens, 14.f, 3.f), minGap);
             if (s.minGap > 0)
                 on.erase (std::remove_if (on.begin(), on.end(), [&] (const Onset& o) { return o.sample < minGap; }), on.end());
             keepStrongest (on, (size_t) kMaxSlices - 1);
@@ -231,7 +250,7 @@ SliceResult detectSlices (const juce::AudioBuffer<float>& audio, double sr, cons
         }
         case SliceMode::Rms:
         {
-            auto on = rmsOnsets (toMono (audio, from, to), sens, (int) (0.03 * sr));
+            auto on = rmsOnsets (sliceSignal (audio, from, to), sens, (int) (0.03 * sr));
             keepStrongest (on, (size_t) kMaxSlices - 1);
             for (auto& o : on) found.push_back (o.sample);
             break;

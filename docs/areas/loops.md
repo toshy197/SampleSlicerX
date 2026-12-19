@@ -41,11 +41,12 @@ Playback uses `source` while `processed` is null.
 - A loop's `id` changes whenever its audio changes; the worker installs only for the `id` it stretched.
 - The worker and library threads must stop promptly: check `threadShouldExit` inside long work.
 - Every buffer swap goes through `commit()`, which retires old buffers; `collectGarbage` frees them only when nothing else holds them (`use_count == 1`). The audio thread never frees audio.
+- Transient and RMS use the RMS magnitude across channels at each sample. Opposite-polarity hits retain their energy. Key detection keeps its signed mono input. Existing saved markers stay in place until a reslice.
 - Slicing settings change only on *Apply Slicing* (markers and range handles excepted).
 
 ## Tests
 
-- `CoreTest`: `testSlicing` (since 1.13.1 hits over a steady sound, since 1.13.2 notes with a 12 ms gap before the next hit: each slice within 3 ms of its hit), `testTempoAndKey`, `testStretch`.
+- `CoreTest`: `testSlicing` (since 1.13.1 hits over a steady sound, since 1.13.2 notes with a 12 ms gap before the next hit: each slice within 3 ms of its hit), `testStereoSlicing` (alternating polarity and inverted stereo ranges at 44.1, 48 and 96 kHz), `testTempoAndKey`, `testStretch`.
 - `ProjectTest`: `testLoading`, `testKeyMatching`, `testMoveMarker`, `testMarkersAndUndo`, `testProcessed`.
 - `ProcessorTest`: `testLibrary`, `testWorkerStopsQuickly`.
 - `UiTest`: library (`02_*`, `03_library`), circles (`07c_three_circles`, `07d_four_circles`, `08a_hover_slice`, `08b_delete_question`, `08b_key`), loop settings per mode (`09`–`11d`), slice start and strip zoom (`11a`, `11b`).
