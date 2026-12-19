@@ -18,6 +18,10 @@ Drag to DAW renders the sequence (played once or repeated ×2, ×4, ×8; called 
 | `Core/Hash.h` | `hashUnit` and friends: all randomness during playback |
 | `Core/AudioFiles.*` | 32-bit float WAV for the drag |
 
+## Optional offline tools
+
+[SampleSlicerX Offline](../../Tools/README.md) runs `detectSlices` and `renderMix` in a separate process. It never touches the host instance, project state, or audio callback.
+
 ## Threads
 
 - **Audio thread**: `processBlock` -> `Engine` -> `Player` and `FxRack`. Allocates nothing, only try-locks `lock`; if the try-lock fails it outputs silence for that block, never waits.
