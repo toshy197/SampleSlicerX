@@ -225,6 +225,38 @@ static void testEngine()
     quiet.chains[0].level = quiet.chains[1].level = 0.f;
     CHECK (difference (fresh (quiet, {}, bar, 512), noFx) < 1.0e-6f, "engine: bus level 0 removes the sends");
 
+    Macros trims;
+    trims.busReturn = { 0.f, 0.f };
+    CHECK (difference (fresh (pr, trims, bar, 97), noFx) < 1.0e-6f, "returns: both off, dry only");
+    trims.busReturn = { 0.35f, 0.7f };
+    auto scaled = pr;
+    for (size_t bus = 0; bus < 2; ++bus)
+        scaled.chains[bus].level *= trims.busReturn[bus];
+    CHECK (difference (fresh (pr, trims, bar, 512), fresh (scaled, {}, bar, 512)) < 1.0e-6f,
+           "returns: independent trims multiply the saved levels");
+    CHECK (difference (renderMix (pr, trims, kTestSr, 120.0, 1, 0.0), fresh (scaled, {}, bar, 512)) < 1.0e-5f,
+           "returns: bounce uses the same gains as playback");
+
+    // Switch off both returns in the middle of a ringing effect. The first
+    // 5 ms must interpolate wet to dry equally on both channels.
+    engine->reset();
+    const int at = 22050, count = 1088;
+    runEngine (*engine, pr, {}, at, 512);
+    trims.busReturn = { 0.f, 0.f };
+    const auto ramp = runEngine (*engine, pr, trims, count, 97, 120.0, 1.0);
+    const int fade = (int) (0.005 * kTestSr);
+    float error = 0.f, wetPeak = 0.f;
+    for (int channel = 0; channel < 2; ++channel)
+        for (int i = 0; i < count; ++i)
+        {
+            const float drySample = noFx.getSample (channel, at + i);
+            const float wetSample = withFx.getSample (channel, at + i) - drySample;
+            if (i < fade) wetPeak = juce::jmax (wetPeak, std::abs (wetSample));
+            const float expected = drySample + wetSample * juce::jmax (0.f, 1.f - (float) (i + 1) / (float) fade);
+            error = juce::jmax (error, std::abs (ramp.getSample (channel, i) - expected));
+        }
+    CHECK (wetPeak > 1.0e-4f && error < 1.0e-4f, "returns: 5 ms ramp across short host blocks");
+
     Macros quietOut;
     quietOut.outGainDb = -6.0206f;
     auto half = fresh (bare, quietOut, bar, 512);

@@ -733,6 +733,10 @@ SampleSlicerX follows the DAW's tempo and position. A tempo change restretches t
 | `play` | Play | on / off | off |
 | `midiOnly` | MIDI Only | on / off | off |
 | `bpm` | Internal BPM | 40 to 240 | 130 |
+| `bus1Return` | Bus 1 Return | 0 to 100 % | 100 % |
+| `bus2Return` | Bus 2 Return | 0 to 100 % | 100 % |
+
+Use your DAW's automation lanes to fade either effect return. At 100 % you hear the level set on the Effects tab. At 0 % the return is silent and the effect keeps running. Changes take 5 ms. The dry signal and MIDI notes keep their levels. Drag Audio uses the current values throughout the render.
 
 ### What the project saves
 

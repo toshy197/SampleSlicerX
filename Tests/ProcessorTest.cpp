@@ -107,10 +107,10 @@ static void testMigrateSettings (const File& temp)
         const auto chopcorn = temp.getChildFile ("AppData11/Chopcorn"), to = temp.getChildFile ("AppData11/SampleSlicerX");
         chopcorn.createDirectory();
         chopcorn.getChildFile ("Chopcorn.settings").replaceWithText ("<PROPERTIES><VALUE name=\"theme\" val=\"Akane\"/></PROPERTIES>");
-        chopcorn.getChildFile ("folder.txt").replaceWithText ("D:\Loops");
+        chopcorn.getChildFile ("folder.txt").replaceWithText (R"(D:\Loops)");
         CHECK (ChopShopProcessor::migrateSettings (chopcorn, to)
                    && to.getChildFile ("SampleSlicerX.settings").loadFileAsString().contains ("Akane")
-                   && ! to.getChildFile ("Chopcorn.settings").exists() && to.getChildFile ("folder.txt").loadFileAsString() == "D:\Loops"
+                   && ! to.getChildFile ("Chopcorn.settings").exists() && to.getChildFile ("folder.txt").loadFileAsString() == R"(D:\Loops)"
                    && chopcorn.getChildFile ("Chopcorn.settings").existsAsFile(),
                "settings: Chopcorn's folder is copied to SampleSlicerX's, the window's settings renamed, the old folder kept");
     }
@@ -119,18 +119,64 @@ static void testMigrateSettings (const File& temp)
 
     from.createDirectory();
     from.getChildFile ("ChopShop.settings").replaceWithText ("<PROPERTIES><VALUE name=\"theme\" val=\"Akane\"/></PROPERTIES>");
-    from.getChildFile ("folder.txt").replaceWithText ("D:\Samples");
+    from.getChildFile ("folder.txt").replaceWithText (R"(D:\Samples)");
     from.getChildFile ("library.xml").replaceWithText ("<LIBRARY/>");
     CHECK (ChopShopProcessor::migrateSettings (from, to), "settings: the old folder is moved over");
     CHECK (to.getChildFile ("SampleSlicerX.settings").loadFileAsString().contains ("Akane") && ! to.getChildFile ("ChopShop.settings").exists()
-               && to.getChildFile ("folder.txt").loadFileAsString() == "D:\Samples" && to.getChildFile ("library.xml").existsAsFile(),
+               && to.getChildFile ("folder.txt").loadFileAsString() == R"(D:\Samples)" && to.getChildFile ("library.xml").existsAsFile(),
            "settings: the window's settings renamed, the library folder and cache kept");
     CHECK (from.getChildFile ("ChopShop.settings").existsAsFile() && from.getChildFile ("folder.txt").existsAsFile(),
            "settings: the old folder stays for older versions");
 
-    to.getChildFile ("folder.txt").replaceWithText ("E:\New");
-    CHECK (! ChopShopProcessor::migrateSettings (from, to) && to.getChildFile ("folder.txt").loadFileAsString() == "E:\New",
+    to.getChildFile ("folder.txt").replaceWithText (R"(E:\New)");
+    CHECK (! ChopShopProcessor::migrateSettings (from, to) && to.getChildFile ("folder.txt").loadFileAsString() == R"(E:\New)",
            "settings: moved only once; later changes are kept");
+}
+
+static void testReturnParameters (const File& temp)
+{
+    auto p = std::make_unique<ChopShopProcessor> (temp.getChildFile ("return_settings"));
+    const char* idsInOrder[] = { "gate", "nudge", "chance", "tight", "rndPitch", "pitchScale",
+                                "scaleNotes", "bipolar", "gain", "play", "midiOnly", "bpm",
+                                "bus1Return", "bus2Return" };
+    int index = 0;
+    for (const auto* id : idsInOrder)
+    {
+        auto* param = p->apvts.getParameter (id);
+        CHECK (param != nullptr && param->getParameterIndex() == index, "host: stable parameter order");
+        ++index;
+    }
+    for (auto* id : { ids::bus1Return, ids::bus2Return })
+    {
+        const auto* param = p->apvts.getParameter (id);
+        if (param == nullptr) return;     // the missing ID was reported above
+        CHECK (param->isAutomatable() && std::abs (param->getDefaultValue() - 1.f) < 0.0001f
+               && std::abs (param->getValueForText ("35 %") - 0.35f) < 0.0001f,
+               "host: bus return default and text entry");
+    }
+
+    set (*p, ids::bus1Return, 0.25f);
+    set (*p, ids::bus2Return, 0.75f);
+    juce::MemoryBlock state;
+    p->getStateInformation (state);
+    set (*p, ids::bus1Return, 0.f);
+    set (*p, ids::bus2Return, 0.f);
+    p->setStateInformation (state.getData(), (int) state.getSize());
+    auto m = p->macros();
+    CHECK (std::abs (m.busReturn[0] - 0.25f) < 0.0001f && std::abs (m.busReturn[1] - 0.75f) < 0.0001f,
+           "state: independent bus return values survive reload");
+
+    // Load an old project into a used instance. Missing parameters must reset to unity.
+    auto tree = juce::ValueTree::readFromData (state.getData(), state.getSize());
+    auto params = tree.getChildWithName ("PARAMS");
+    for (auto* id : { ids::bus1Return, ids::bus2Return })
+        params.removeChild (params.getChildWithProperty ("id", id), nullptr);
+    juce::MemoryOutputStream legacy;
+    tree.writeToStream (legacy);
+    p->setStateInformation (legacy.getData(), (int) legacy.getDataSize());
+    m = p->macros();
+    CHECK (std::abs (m.busReturn[0] - 1.f) < 0.0001f && std::abs (m.busReturn[1] - 1.f) < 0.0001f,
+           "state: old projects keep full returns");
 }
 
 static void testProcessor (const File& dir, const File& temp)
@@ -476,6 +522,7 @@ int main()
 
     testLibrary (lib, temp);
     testMigrateSettings (temp);
+    testReturnParameters (temp);
     testProcessor (lib, temp);
     testEffectsThroughProcessor (lib, temp);
     testBounce (lib, temp);

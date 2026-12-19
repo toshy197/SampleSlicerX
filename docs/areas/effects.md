@@ -22,7 +22,7 @@ Shaper (presets such as Pump, Gate, Ramp Up, Ramp Down, and a drawn curve).
 | `Core/Fx.h` | Named knob indices per effect (`delayp`, `reverbp`, `distp`, `crushp`, `shaperp`, `dynp`, `ottp`, `filterp`, `glitchp`, `grainp`); shared maths for DSP and graphs (`distortionCurve`, `filterResponseDb`, `compressorReductionDb`, `shapeAt`, `glitchPeriod`, `glitchAction`, `grainInterval`, `grainAt`, `fxSeed`); `FxDisplay` (atomics the editor reads); `FxProcessor`, `ImpulseResponses`, `FxRack` |
 | `Core/Fx.cpp` | Building blocks `Ring` (lazy clear: reads older than `filled` are 0), `Lowpass8`, `Shifter`, `Svf`, `Detector`, `Fdn`. `FxProcessor::State` with one function per effect: `delay`, `reverbProcess` (Convolve runs at 44.1/48 kHz inside: `convFactor`, `convDown`, `convUp`), `dynamics`, `distortion`, `filter`, `glitch` (Glitch and Grains), `shaper`. `FxProcessor::prepare / rest / reset / process`; `FxRack::process` (chain sleep after 4 s of silence in and out) |
 | `Core/FxInfo.cpp` | Knob metadata per type and mode (`fxInfo`, `fxModeCount`, `fxParam` for what the slot shows now, `fxValueText`, `defaultSlot`, `shaperPreset`, impulse names); since 1.13 `readNumber` and `fxValueFromText` (typed text to a knob value, the inverse of `fxValueText`) |
-| `Core/Engine.cpp` | Player -> dry + bus 1 + bus 2 -> master -> duck -> + guide -> output gain, in chunks of 512 (`kChunk`); `renderMix` for the drag |
+| `Core/Engine.cpp` | Player -> dry + bus 1 + bus 2 -> master -> duck -> + guide -> output gain, in chunks of 512 (`kChunk`), with 5 ms smoothing of host trims on the two returns; `renderMix` for the drag |
 | `Core/Project.cpp` | `migrateSlot`, `migrateDynamics` (state version 5; older slots moved on load) |
 | `UI/EffectsView.h` | `CardLayout` / `cardLayout` (which knobs are rings, sliders, the header button, the header box), `FxSlotView` (a card: `power`, `title`, mode arrows, `toggles`, `picks`, `bend`), graphs `CurveEditor`, `RangeGraph`, `FilterGraph`, `DynamicsGraph`, `GlitchGraph`, `GrainGraph`, `DistortionGraph`, `ImpulseList`; `EffectsView` (the tab, drop target for reordering) |
 
@@ -43,7 +43,7 @@ The processor writes `FxDisplay` once per block; graphs read it on the editor's 
 
 ## Tests
 
-- `FxTest` (largest): `testEveryMode`, `testEngine`, `testIdleCost`, `testModeOutOfRange`, `testExtremeHostTempo`, `testRenderFromLap`, Glitch and Grains schedule tests, `testSlotsIndependent`, one test per effect (`testDelay` ... `testDynamics`), `testRestClearsDisplay`, `testConvolveRates` (44.1/48 kHz output pinned), `testSwitchIsCheap`, `testFreeKnobLabels`, `testTypedValues` (every numeric knob reads its own text back).
+- `FxTest` (largest): `testEveryMode`, `testEngine` (including return trim, bounce and smoothing across blocks), `testIdleCost`, `testModeOutOfRange`, `testExtremeHostTempo`, `testRenderFromLap`, Glitch and Grains schedule tests, `testSlotsIndependent`, one test per effect (`testDelay` ... `testDynamics`), `testRestClearsDisplay`, `testConvolveRates` (44.1/48 kHz output pinned), `testSwitchIsCheap`, `testFreeKnobLabels`, `testTypedValues` (every numeric knob reads its own text back).
 - `ProjectTest`: `testTwelveKnobs`, `testGlitchMigration`, `testGrainsMigration`, `testMigration`.
 - `ProcessorTest`: `testEffectsThroughProcessor`.
 - `UiTest`: `13a_effects_picker`, `13_effects_master`, `14_effects_bus1`, the per-theme card sheets `13b_effect_cards_*`.
