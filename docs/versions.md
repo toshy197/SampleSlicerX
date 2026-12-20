@@ -61,7 +61,7 @@ Names: ChopShop up to 1.6, Chopcorn 1.7 to 1.10, SampleSlicerX from 1.11. The re
 | 1.13.2 | 82b8378 | release-1.13.2 | 12-08 | The owner still saw slices starting early: three began in the end of the note before. The search now starts at the gap before the hit | pushed 12-09, released in v1.13.3 |
 | 1.13.3 | 35ebdf3 | release-1.13.3 | 12-08 | A dragged cell moves by whole steps over its own place; Ctrl-drag copies; Ctrl+Z / Ctrl+Y undo and redo | main + tag + release (zip + PDF, notes cover 1.13.1-1.13.3) |
 | 1.13.4 | 5e1a6d7 | release-1.13.4 | 12-20 | Nine bugs from the review of 2026-12-20: Glitch far too loud and off the beat, a crash on Ctrl+Z during a drag, ÷2 with odd bars, Shift Grid, presets on coarse grids, locked cells, right double-click | local only |
-| 1.13.5 | (next) | release-1.13.5 | 12-21 | 35 bugs from the Antigravity review, no new features: clicks in Glitch, effects the same at every sample rate, cut cells in Drum mode, loading a project while it plays, a host without a tempo, broken audio files and states, full patterns, crashes on drags and on closing the editor, stuck keyboard notes. A second review found no new bug. Owner has not listened to it yet | local only |
+| 1.13.5 | ce3f550 | release-1.13.5 | 12-21 | 35 bugs from the Antigravity review, no new features: clicks in Glitch, effects the same at every sample rate, cut cells in Drum mode, loading a project while it plays, a host without a tempo, broken audio files and states, full patterns, crashes on drags and on closing the editor, stuck keyboard notes. A second review found no new bug. Owner has not listened to it yet | local only |
 
 Build folders 0.8.0 to 1.9.0 were deleted on 2026-12-06 to free drive E; the archives are all still there.
 
