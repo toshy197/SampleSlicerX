@@ -906,7 +906,7 @@ struct Drag : juce::Component, juce::SettableTooltipClient
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
         const float delta = w.deltaY != 0.f ? w.deltaY : w.deltaX;
-        if (delta == 0.f) return;
+        if (delta == 0.f || held) return;   // held: its gesture is open, and the drag sets the value
         const float step = steps > 0 ? 1.f / (float) steps : 1.f / juce::jmin (pixels, 100.f);
         if (begin) begin();
         apply ((get ? get() : 0.f) + (delta > 0.f ? step : -step), e.mods);

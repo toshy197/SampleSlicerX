@@ -22,8 +22,6 @@ float cellFadeFor (float shown, float tight, bool in) noexcept
 
 namespace
 {
-constexpr int kNoPreview = 0, kStopPreview = -1;
-
 enum Salt : uint64_t { saltChance = 1, saltNudge, saltSlice, saltPitch };
 
 
@@ -84,6 +82,13 @@ float shaped (float x, float exponent) noexcept
     return exponent == 1.f ? x : std::pow (x, exponent);
 }
 
+// A length in samples. A slow, long loop pitched far down, or a long cell at a tempo near 0, runs past what an int holds.
+int lengthOf (double samples) noexcept
+{
+    constexpr double longest = 1 << 30;   // 93 minutes at 192 kHz; leaves room to add a de-click
+    return (int) juce::jlimit (1.0, longest, samples);
+}
+
 constexpr float kNudgeAnywhere = 0.75f;
 
 // The slice Nudge puts in place of `ref`; `pick` is 0..1. A neighbour in the same loop, or with
@@ -137,7 +142,10 @@ void Player::reset()
     numEvents = 0;
     wasPlaying = false;
     duckEnv = duckTarget = 0.f;
-    previewRequest = kNoPreview;
+    {
+        const juce::SpinLock::ScopedLockType sl (previewLock);
+        previewWaiting = false;
+    }
     playhead = -1.f;
     lastLoop = -1;
     lastSlice = -1;
@@ -147,17 +155,32 @@ void Player::reset()
 
 void Player::preview (SliceRef ref, float semis, float gainDb, bool bus1, bool bus2, float skipBeats, float slideBeats) noexcept
 {
-    if (ref.loop < 0) return;
-    previewSemis = semis;
-    previewSkip = skipBeats;
-    previewSlide = slideBeats;
-    previewGain = juce::Decibels::decibelsToGain (gainDb, -60.f);
-    previewSends = (bus1 ? 1 : 0) | (bus2 ? 2 : 0);
-    previewRequest = 1 + ref.loop + kMaxLoops * (juce::jmax (-1, ref.slice) + 1);
+    if (ref.loop < 0 || ref.loop >= kMaxLoops) return;
+    Event e;
+    e.kind = EventKind::previewStart;
+    e.ref = { ref.loop, juce::jmax (-1, ref.slice) };
+    e.semis = semis;
+    e.gain = juce::Decibels::decibelsToGain (gainDb, -60.f);
+    e.skip = skipBeats;
+    e.slide = slideBeats;
+    e.bus1 = bus1;
+    e.bus2 = bus2;
+    requestPreview (e);
 }
 
-void Player::stopPreview() noexcept { previewRequest = kStopPreview; }
+void Player::stopPreview() noexcept
+{
+    Event e;
+    e.kind = EventKind::previewStop;
+    requestPreview (e);
+}
 
+void Player::requestPreview (const Event& e) noexcept
+{
+    const juce::SpinLock::ScopedLockType sl (previewLock);
+    nextPreview = e;
+    previewWaiting = true;
+}
 
 void Player::push (Event e)
 {
@@ -261,7 +284,7 @@ void Player::scheduleSequencer (const Project& pr, const Macros& m, double bpm, 
                 e.skip = skip;
                 e.slide = nudged ? 0.f : c.slide;
                 e.joins = joins;
-                e.length = juce::jmax (1, juce::roundToInt (hitPpq / pps));
+                e.length = lengthOf (std::rint (hitPpq / pps));   // rounds as roundToInt does
                 push (e);
             }
         }
@@ -366,7 +389,7 @@ void Player::start (const Project& pr, const Macros& m, const Event& e)
     v.rate = src.sample->sampleRate / sr * std::pow (2.0, (double) e.semis / 12.0);
     v.gain = e.gain;
     v.order = ++orderCounter;
-    v.length = juce::jmax (1, (int) std::ceil ((end - pos) / v.rate));
+    v.length = lengthOf (std::ceil ((end - pos) / v.rate));
     v.declick = juce::jmax (1, juce::roundToInt (loop.slicing.declickMs * 0.001 * sr));
 
     if (e.kind == EventKind::sequencer)
@@ -384,8 +407,9 @@ void Player::start (const Project& pr, const Macros& m, const Event& e)
         // A hit that the next cut part plays on from runs on by the de-click time and fades out while
         // that part fades in, so the two add up to the unbroken sound.
         v.joins = e.joins && gated >= e.length && early <= 0.f;
-        // Drum: an ungated hit keeps its whole tail, to the end of its slice; the next hit still stops it
-        const bool rings = loop.drum && gate >= 1.f && c.repeats == 1;
+        // Drum: an ungated hit keeps its whole tail, to the end of its slice; the next hit still stops it.
+        // Not one that a cut part plays on from: the last part rings for both.
+        const bool rings = loop.drum && gate >= 1.f && c.repeats == 1 && ! v.joins;
         if (! rings) v.length = juce::jmin (v.length, gated + (v.joins ? v.declick : 0));
         v.length = juce::jmax (1, juce::roundToInt ((float) v.length * tf.keep));
         v.fadeIn = juce::roundToInt ((float) v.length * tf.fadeIn);
@@ -432,8 +456,10 @@ void Player::render (const Project& pr, const PlayerOutput& out, int from, int t
     for (auto& v : voices)
     {
         if (! v.active) continue;
-        const float gain = v.gain * (v.lane == Lane::preview ? juce::Decibels::decibelsToGain (pr.loops[(size_t) v.loop].gainDb, -60.f)
-                                                             : loopGain (pr, v.loop));
+        if (! v.replaced)
+            v.level = v.lane == Lane::preview ? juce::Decibels::decibelsToGain (pr.loops[(size_t) v.loop].gainDb, -60.f)
+                                              : loopGain (pr, v.loop);
+        const float gain = v.gain * v.level;
         const float* l = v.sample->audio.getReadPointer (0);
         const float* r = v.sample->audio.getReadPointer (1);
         const int n = v.sample->length();
@@ -517,31 +543,19 @@ void Player::process (const Project& pr, const Macros& m, const Transport& t, co
             continue;
         }
         const auto src = sourceOf (pr.loops[(size_t) v.loop]);
-        if (src.sample != v.sample || src.id != v.audioId) release (v, juce::roundToInt (0.005 * sr));
+        v.replaced = src.sample != v.sample || src.id != v.audioId;
+        if (v.replaced) release (v, juce::roundToInt (0.005 * sr));
     }
 
-    // preview requests from the UI
-    const int request = previewRequest.exchange (kNoPreview);
-    if (request != kNoPreview)
+    // a preview request from the UI; one being written this moment waits for the next block
+    if (const juce::SpinLock::ScopedTryLockType sl (previewLock); sl.isLocked() && previewWaiting)
     {
+        previewWaiting = false;
         Event stop;
         stop.kind = EventKind::previewStop;
         push (stop);
-        if (request > 0)
-        {
-            Event e;
-            e.kind = EventKind::previewStart;
-            e.ref = { (request - 1) % kMaxLoops, (request - 1) / kMaxLoops - 1 };
-            e.semis = previewSemis.load();
-            e.gain = previewGain.load();
-            e.skip = previewSkip.load();
-            e.slide = previewSlide.load();
-            const int sends = previewSends.load();
-            e.bus1 = (sends & 1) != 0;
-            e.bus2 = (sends & 2) != 0;
-            if (pr.loops[(size_t) e.ref.loop].loaded())
-                push (e);
-        }
+        if (nextPreview.kind == EventKind::previewStart && pr.loops[(size_t) nextPreview.ref.loop].loaded())
+            push (nextPreview);
     }
 
     for (const auto meta : midi)
@@ -566,9 +580,8 @@ void Player::process (const Project& pr, const Macros& m, const Transport& t, co
         }
         else if (msg.isAllNotesOff() || msg.isAllSoundOff())
         {
-            for (auto& v : voices)
-                if (v.active && v.lane == Lane::midi)
-                    release (v, juce::roundToInt (0.005 * sr));
+            e.kind = EventKind::allNotesOff;
+            push (e);
         }
     }
 
@@ -622,8 +635,9 @@ void Player::process (const Project& pr, const Macros& m, const Transport& t, co
                 start (pr, m, e);
                 break;
             case EventKind::noteOff:
+            case EventKind::allNotesOff:
                 for (auto& v : voices)
-                    if (v.active && v.lane == Lane::midi && v.note == e.note)
+                    if (v.active && v.lane == Lane::midi && (e.kind == EventKind::allNotesOff || v.note == e.note))
                         release (v, juce::roundToInt (0.005 * sr));
                 break;
             case EventKind::previewStop:

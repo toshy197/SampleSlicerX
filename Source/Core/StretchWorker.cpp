@@ -72,10 +72,17 @@ void StretchWorker::update (double bpm)
         else
             starts = j.starts;   // neutral: play the source
 
-        shared.installProcessed (i, j.loopId, out, std::move (starts), end, bpm, j.semis);
+        shared.installProcessed (i, j.loopId, j.starts, j.end, out, std::move (starts), end, bpm, j.semis);
         j.installedId = shared.snapshot().loops[(size_t) i].pId;
         done[(size_t) i] = std::move (j);
     }
+}
+
+Project StretchWorker::stretchedTo (double bpm)
+{
+    const juce::ScopedLock sl (busy);   // or the thread could stretch them back before the copy
+    update (bpm);
+    return shared.snapshot();
 }
 
 void StretchWorker::run()

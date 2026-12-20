@@ -78,6 +78,8 @@ private:
         Lane lane = Lane::sequencer;
         int note = -1, loop = 0, slice = -1;
         uint64_t audioId = 0;
+        bool replaced = false;            // the slot holds other audio now, or none: fading out
+        float level = 1.0f;               // the loop's gain, mute and solo, kept from before it was replaced
         const Sample* sample = nullptr;   // revalidated against the project every block
         // Keeps `sample` alive while the voice plays, so audio replaced under it (a new stretch) can
         // fade out instead of stopping dead (1.12). The project or its retired list always holds the
@@ -92,7 +94,7 @@ private:
         uint32_t order = 0;
     };
 
-    enum class EventKind { sequencer, noteOn, noteOff, previewStart, previewStop, drum };
+    enum class EventKind { sequencer, noteOn, noteOff, allNotesOff, previewStart, previewStop, drum };
 
     struct Event
     {
@@ -114,6 +116,7 @@ private:
     static constexpr int kDrumVoices = 8;
 
     void push (Event);
+    void requestPreview (const Event&) noexcept;
     void scheduleSequencer (const Project&, const Macros&, double bpm, double from, double ppqPerSample, int n);
     void scheduleGuide (const Project&, double from, double ppqPerSample, int n);
     void start (const Project&, const Macros&, const Event&);
@@ -137,9 +140,9 @@ private:
     int nextDrumVoice = 0;
     float duckEnv = 0.0f, duckTarget = 0.0f;
 
-    std::atomic<int> previewRequest { 0 };
-    std::atomic<float> previewSemis { 0.0f }, previewGain { 1.0f }, previewSkip { 0.0f }, previewSlide { 0.0f };
-    std::atomic<int> previewSends { 0 };   // bit 0: bus 1, bit 1: bus 2
+    juce::SpinLock previewLock;            // guards the two below; the audio thread only tries it
+    Event nextPreview;                     // previewStart or previewStop, the last one asked for
+    bool previewWaiting = false;
     std::atomic<float> playhead { -1.0f };
     std::atomic<int> lastLoop { -1 }, lastSlice { -1 }, voicesActive { 0 }, loopPreviewing { -1 };
 };

@@ -640,7 +640,8 @@ struct WaveStrip : juce::Component
         if (selected < 0 || ! l.loaded()) return;
         const auto text = startBox.getText().trim().toLowerCase().replaceCharacter (',', '.');
         const double seconds = text.retainCharacters ("0123456789.").getDoubleValue() * (text.endsWith ("ms") ? 0.001 : 1.0);
-        ctx.proc.shared.moveMarker (ctx.selectedLoop, selected, juce::roundToInt (seconds * l.source->sampleRate));
+        const double sample = juce::jmin ((double) l.end, seconds * l.source->sampleRate);   // a huge number fits no int
+        ctx.proc.shared.moveMarker (ctx.selectedLoop, selected, juce::roundToInt (sample));
         ctx.sync();
         showStart();
     }

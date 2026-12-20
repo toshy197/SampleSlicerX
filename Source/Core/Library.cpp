@@ -218,10 +218,11 @@ bool Library::find (const juce::File& f, LibraryEntry& out) const
 
 bool Library::waitUntilAnalysed (int timeoutMs) const
 {
-    const auto until = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;
+    const auto start = juce::Time::getMillisecondCounter();
     while (analysing.load())
     {
-        if (juce::Time::getMillisecondCounter() > until) return false;
+        // the time passed, which stays right when the counter starts again at 0 (every 49.7 days)
+        if (juce::Time::getMillisecondCounter() - start > (juce::uint32) juce::jmax (0, timeoutMs)) return false;
         juce::Thread::sleep (10);
     }
     return true;

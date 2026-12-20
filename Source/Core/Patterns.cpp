@@ -399,6 +399,7 @@ static void placeCells (Project& pr, const std::vector<Cell>& fresh, juce::Rando
     auto result = kept;
     for (auto c : fresh)
     {
+        if ((int) result.size() >= kMaxCells) break;   // or sanitize drops the last cells, locked ones too
         // cut the new hit down to the free space between locked cells
         int a = c.start, b = c.endStep();
         for (auto& k : kept)
@@ -769,6 +770,7 @@ int cutCell (Project& pr, int i, int step, double hostBpm)
     const auto ref = p.pids[(size_t) whole.pid];
 
     Cell left = whole, right = whole;
+    left.wrapped = right.wrapped = false;   // changed: cells of their own, as in every edit below
     left.length = step - whole.start;
     right.start = step;
     right.length = whole.endStep() - step;
@@ -848,8 +850,10 @@ void resizeCell (Project& pr, int i, int newStart, int newLength)
     const int lo = i > 0 ? p.cells[(size_t) i - 1].endStep() : 0;
     const int hi = i + 1 < (int) p.cells.size() ? p.cells[(size_t) i + 1].start : p.totalSteps();
     auto& c = p.cells[(size_t) i];
+    const int start = c.start, length = c.length;
     c.start = juce::jlimit (lo, hi - 1, newStart);
     c.length = juce::jlimit (1, hi - c.start, newLength);
+    if (c.start != start || c.length != length) c.wrapped = false;
     p.preset = -1;
 }
 
@@ -885,6 +889,7 @@ int moveCell (Project& pr, int i, int step)
         if (o.start > step) end = juce::jmin (end, o.start);
     Cell c = p.cells[(size_t) i];
     c.start = step;
+    c.wrapped = false;
     c.length = juce::jmin (c.length, end - step);
     c.offset = 0.f;
     p.cells.erase (p.cells.begin() + i);
@@ -921,6 +926,7 @@ int placeCell (Pattern& p, int i, int start, bool copy)
         if ((copy || k != i) && p.cells[(size_t) k].start > start) end = juce::jmin (end, p.cells[(size_t) k].start);
     Cell c = src;
     c.start = start;
+    c.wrapped = false;
     c.length = juce::jmin (src.length, end - start);
     c.offset = 0.f;
     if (copy) c.locked = false;
@@ -971,11 +977,12 @@ void copyToNext (Project& pr, int i)
     }
     else
     {
+        if ((int) p.cells.size() >= kMaxCells) return;
         int end = p.totalSteps();
         for (auto& o : p.cells)
             if (o.start > at) end = juce::jmin (end, o.start);
         Cell c = src;
-        c.locked = false;
+        c.locked = c.wrapped = false;
         c.offset = 0.f;
         c.start = at;
         c.length = juce::jmin (src.length, end - at);
@@ -999,6 +1006,7 @@ void toggleLock (Project& pr, int step)
             c.locked = ! c.locked;
         return;
     }
+    if ((int) p.cells.size() >= kMaxCells) return;
 
     int start = 0, end = p.totalSteps();
     for (auto& o : p.cells)
@@ -1180,6 +1188,7 @@ void shiftGrid (Project& pr, int steps, double hostBpm)
         const int over = c.endStep() - total;
         if (over > 0)
         {
+            if ((int) p.cells.size() >= kMaxCells) return;   // no room for the second part: better no shift than a lost cell
             Cell tail = c;   // wraps around: plays on at the top
             tail.start = 0;
             tail.length = over;

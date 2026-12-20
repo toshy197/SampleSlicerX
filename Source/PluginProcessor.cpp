@@ -100,6 +100,7 @@ cs::Macros ChopShopProcessor::macros() const
 //==============================================================================
 void ChopShopProcessor::prepareToPlay (double sr, int)
 {
+    if (! std::isfinite (sr) || sr < 8000.0) sr = 44100.0;   // no rate to work at: buffers of no length would crash
     sampleRate = sr;
     engine.prepare (sr);   // works in fixed chunks, so any host block size is fine
     internalPpq = 0.0;
@@ -130,7 +131,7 @@ void ChopShopProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
     if (auto* head = getPlayHead())
         if (auto pos = head->getPosition())
         {
-            if (auto bpm = pos->getBpm())
+            if (auto bpm = pos->getBpm(); bpm && std::isfinite (*bpm) && *bpm > 1.0)   // some hosts say 0 until they play
             {
                 t.bpm = *bpm;
                 hostBpm = true;
@@ -150,11 +151,17 @@ void ChopShopProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
 
     // Play pressed (or automated on) lets the internal transport run; the DAW playing stops it until
     // Play is pressed again, so stopping the DAW never sets the sequence running on its own.
-    const bool play = value (ids::play) >= 0.5f;
-    if (const bool was = lastPlay.exchange (play); play && ! was) hostTookOver = false;
-    if (hostDriven) hostTookOver = true;
+    bool internalRuns = false;
+    if (const SpinLock::ScopedTryLockType sl (playLock); sl.isLocked())   // taken: a state is loading, which stops it
+    {
+        const bool play = value (ids::play) >= 0.5f;
+        if (play && ! lastPlay) hostTookOver = false;
+        lastPlay = play;
+        if (hostDriven) hostTookOver = true;
+        internalRuns = play && ! hostDriven && ! hostTookOver;
+    }
 
-    if (hostDriven || ! play || hostTookOver)
+    if (! internalRuns)
         internalPpq = 0.0;
     else
     {
@@ -312,18 +319,18 @@ void ChopShopProcessor::stopFilePreview()
 
 File ChopShopProcessor::bounceToTempFile (int laps)
 {
-    const double bpm = currentBpm();
-    worker.update (bpm);
-    const auto p = shared.snapshot();
+    const double bpm = jlimit (20.0, 400.0, currentBpm());   // as renderMix holds it
+    const auto p = worker.stretchedTo (bpm);
     if (p.loadedCount() == 0 || p.pattern.cells.empty()) return {};
 
-    const double sr = jmax (8000.0, sampleRate);
+    const double sr = sampleRate;
     auto m = macros();
     m.sequence = true;               // the bounce is of the sequence, whatever MIDI only says
     // from the start of the lap the song is on, so the random choices are those that played there
     const double lapPpq = p.pattern.totalSteps() * p.pattern.ppqPerStep();
     const double from = std::floor (ppqNow.load() / lapPpq + 1.0e-9) * lapPpq;
     const auto audio = cs::renderMix (p, m, sr, bpm, laps, 2.0, from);
+    if (audio.getNumSamples() == 0) return {};   // too long
 
     String name = "loop";
     for (auto& l : p.loops)
@@ -350,15 +357,20 @@ void ChopShopProcessor::getStateInformation (MemoryBlock& dest)
 
 void ChopShopProcessor::setStateInformation (const void* data, int size)
 {
+    if (data == nullptr || size <= 0) return;
     const auto root = ValueTree::readFromData (data, (size_t) size);
     if (! root.hasType ("CHOPSHOP")) return;
 
     const auto params = root.getChildWithName ("PARAMS");
-    if (params.isValid())
-        apvts.replaceState (params.createCopy());
-    // a Play saved on does not start the sequence: it waits for Play to be pressed
-    hostTookOver = true;
-    lastPlay = value (ids::play) >= 0.5f;
+    {
+        // a Play saved on does not start the sequence: it waits for Play to be pressed. The audio
+        // thread sees the parameter and the two flags change together, or not at all.
+        const SpinLock::ScopedLockType sl (playLock);
+        if (params.isValid())
+            apvts.replaceState (params.createCopy());
+        hostTookOver = true;
+        lastPlay = value (ids::play) >= 0.5f;
+    }
     shared.fromValueTree (root.getChildWithName ("PROJECT"));
 
     // states before 1.5 keep the loops' file paths beside the project

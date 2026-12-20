@@ -1,5 +1,7 @@
 // Slicing, tempo, key and stretch tests. Headless.
 #include "TestUtil.h"
+#include "Core/AudioFiles.h"
+#include <limits>
 #include "Core/Slicer.h"
 #include "Core/Stretch.h"
 
@@ -231,6 +233,24 @@ static void testStretch()
         CHECK (worst < 3.0, "stretch: hits land on their slice markers");
     }
 
+    CHECK (stretchAndShift (*loop, std::numeric_limits<double>::quiet_NaN(), 0.f) == nullptr
+               && stretchAndShift (*loop, std::numeric_limits<double>::infinity(), 0.f) == nullptr
+               && stretchAndShift (*loop, 1.5, std::numeric_limits<float>::quiet_NaN()) == nullptr, "stretch: no length or pitch to speak of returns null");
+
+    // At a quarter of the length the output can be complete before the last input sample: that happens when one or
+    // two samples are left for the last piece, which depends on the length. Every length of a small window is tried.
+    bool lengths = true;
+    for (int n = 3085; n < 3097; ++n)   // at 3091 the input is 16385 = 2 pieces of 8192 and one sample
+    {
+        Sample s;
+        s.sampleRate = kTestSr;
+        s.audio.setSize (2, n);
+        for (int ch = 0; ch < 2; ++ch) s.audio.copyFrom (ch, 0, loop->audio, ch, 0, n);
+        const auto out = stretchAndShift (s, 0.25, 0.f);
+        lengths = lengths && out != nullptr && out->length() == juce::roundToInt (n * 0.25);
+    }
+    CHECK (lengths, "stretch: a quarter of the length, whatever is left for the last piece");
+
     auto a = stretchAndShift (*loop, 1.1, 2.f), b = stretchAndShift (*loop, 1.1, 2.f);
     bool same = a != nullptr && b != nullptr && a->length() == b->length();
     for (int i = 0; same && i < a->length(); ++i)
@@ -238,10 +258,44 @@ static void testStretch()
     CHECK (same, "stretch: deterministic");
 }
 
+// Files whose header or samples are broken. The library reads every file in the user's folder.
+static void testReadAudioFile()
+{
+    const juce::TemporaryFile temp (".wav");
+    const auto file = temp.getFile();
+    juce::AudioBuffer<float> a (2, 4096);
+    a.clear();
+    a.setSample (0, 10, 0.5f);
+    a.setSample (0, 11, std::numeric_limits<float>::quiet_NaN());
+    a.setSample (1, 12, -std::numeric_limits<float>::infinity());
+    a.setSample (1, 13, 3.f);
+    writeWav (file, a, kTestSr);
+    const auto s = readAudioFile (file);
+    CHECK (s != nullptr && s->audio.getSample (0, 10) == 0.5f && s->audio.getSample (0, 11) == 0.f
+               && s->audio.getSample (1, 12) == 0.f && s->audio.getSample (1, 13) == 3.f,
+           "read: NaN and Inf in a float file become silence, the rest is kept");
+
+    // an 8-bit mono WAV whose header gives this sample rate and length
+    auto claim = [&file] (int rate, juce::uint32 samples)
+    {
+        juce::MemoryOutputStream w;
+        w.write ("RIFF", 4);  w.writeInt ((int) (samples + 36));  w.write ("WAVEfmt ", 8);
+        w.writeInt (16);      w.writeShort (1);                  w.writeShort (1);
+        w.writeInt (rate);    w.writeInt (rate);                 w.writeShort (1);   w.writeShort (8);
+        w.write ("data", 4);  w.writeInt ((int) samples);        w.writeRepeatedByte (128, 4096);
+        file.replaceWithData (w.getData(), w.getDataSize());
+        return readAudioFile (file);
+    };
+    CHECK (claim (5512, 4096) != nullptr && claim (768000, 4096) != nullptr, "read: the lowest and highest rates in use load");
+    CHECK (claim (20000000, 4096) == nullptr && claim (40, 4096) == nullptr, "read: a sample rate no audio has is refused");
+    CHECK (claim (20000000, 2300000000u) == nullptr, "read: and so is a length past the range of int");
+}
+
 int main()
 {
     testSlicing();
     testTempoAndKey();
     testStretch();
+    testReadAudioFile();
     return testResult();
 }

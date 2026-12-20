@@ -1,9 +1,11 @@
 #include "Project.h"
+#include "AudioFiles.h"
 #include "Fx.h"
 #include "Patterns.h"
 #include "Slicer.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <algorithm>
+#include <cmath>
 
 namespace cs
 {
@@ -35,7 +37,16 @@ juce::String join (std::initializer_list<juce::var> values)
     return a.joinIntoString (",");
 }
 
-juce::StringArray split (const juce::String& s) { return juce::StringArray::fromTokens (s, ",", ""); }
+// The numbers of a saved list. JUCE reads the text "nan" and "inf" as such, and jlimit lets NaN through: they load as 0.
+juce::StringArray split (const juce::String& s, const char* separator = ",")
+{
+    auto a = juce::StringArray::fromTokens (s, separator, "");
+    for (auto& v : a)
+        if (! std::isfinite (v.getDoubleValue())) v = "0";
+    return a;
+}
+
+double finiteOr (double v, double otherwise) { return std::isfinite (v) ? v : otherwise; }
 }
 
 Project makeDefaultProject()
@@ -72,13 +83,13 @@ float totalSemitones (const Project& p, int slot)
 bool encodeFlac (const juce::AudioBuffer<float>& audio, double sr, juce::MemoryBlock& out)
 {
     juce::FlacAudioFormat flac;
+    const int nc = juce::jmin (2, audio.getNumChannels());
     auto* stream = new juce::MemoryOutputStream (out, false);
-    std::unique_ptr<juce::AudioFormatWriter> w (flac.createWriterFor (stream, sr, (unsigned) audio.getNumChannels(), 24, {}, 0));
+    std::unique_ptr<juce::AudioFormatWriter> w (flac.createWriterFor (stream, sr, (unsigned) nc, 24, {}, 0));
     if (w == nullptr) { delete stream; return false; }
     // Round to 24 bits ourselves: JUCE's float path truncates, so every save / load cycle would
     // drift by one step.
     constexpr int block = 8192;
-    const int nc = juce::jmin (2, audio.getNumChannels());
     std::vector<int> ints ((size_t) block * 2);
     const int* channels[3] { ints.data(), nc > 1 ? ints.data() + block : nullptr, nullptr };
     bool ok = true;
@@ -89,8 +100,11 @@ bool encodeFlac (const juce::AudioBuffer<float>& audio, double sr, juce::MemoryB
         {
             const float* in = audio.getReadPointer (c, pos);
             for (int i = 0; i < n; ++i)
-                ints[(size_t) (c * block + i)] = juce::jlimit (-8388608, 8388607,
-                                                               juce::roundToInt (in[i] * 8388608.0f)) * 256;
+            {
+                // clipped before the conversion, which has no answer for a value past the range of int
+                const float v = std::isfinite (in[i]) ? juce::jlimit (-1.f, 1.f, in[i]) : 0.f;
+                ints[(size_t) (c * block + i)] = juce::jmin (8388607, juce::roundToInt (v * 8388608.0f)) * 256;
+            }
         }
         ok = w->write (channels, n);
     }
@@ -102,12 +116,12 @@ std::shared_ptr<Sample> decodeFlac (const juce::MemoryBlock& data)
 {
     juce::FlacAudioFormat flac;
     std::unique_ptr<juce::AudioFormatReader> r (flac.createReaderFor (new juce::MemoryInputStream (data, false), true));
-    if (r == nullptr || r->lengthInSamples <= 0) return nullptr;
+    if (r == nullptr || ! plausible (*r)) return nullptr;
 
     auto s = std::make_shared<Sample>();
     s->sampleRate = r->sampleRate;
     s->audio.setSize (2, (int) r->lengthInSamples);
-    r->read (&s->audio, 0, (int) r->lengthInSamples, 0, true, true);
+    if (! r->read (&s->audio, 0, (int) r->lengthInSamples, 0, true, true)) return nullptr;
     if (r->numChannels < 2)
         s->audio.copyFrom (1, 0, s->audio, 0, 0, s->audio.getNumSamples());
     return s;
@@ -197,6 +211,10 @@ void SharedProject::restore (Project&& next)
         const auto& cur = now.loops[(size_t) i];
         auto& l = next.loops[(size_t) i];
         if (l.id != cur.id || l.starts != cur.starts || l.end != cur.end) continue;
+        // Neither stretched nor pitched: the loop's own audio is right at once. Otherwise the last audio plays
+        // on until the worker has the new one, as after turning a knob.
+        const bool plain = totalSemitones (next, i) == 0.f && (! l.stretch || std::abs (l.tempo / cur.pBpm - 1.0) < 1.0e-4);
+        if (cur.processed != nullptr && plain) continue;
         l.processed = cur.processed;
         l.pStarts = cur.pStarts;
         l.pEnd = cur.pEnd;
@@ -367,15 +385,15 @@ void SharedProject::clearAll()
     edit ([] (Project& p) { p = makeDefaultProject(); });
 }
 
-void SharedProject::installProcessed (int slot, uint64_t loopId, SamplePtr processed, std::vector<int> starts,
-                                      int end, double bpm, float semis)
+void SharedProject::installProcessed (int slot, uint64_t loopId, const std::vector<int>& madeFor, int madeForEnd,
+                                      SamplePtr processed, std::vector<int> starts, int end, double bpm, float semis)
 {
     if (! slotOk (slot)) return;
     const juce::ScopedLock wl (writer);
     auto next = snapshot();
     auto& l = next.loops[(size_t) slot];
     if (! l.loaded() || l.id != loopId) return;
-    if (processed != nullptr && starts.size() != l.starts.size()) return;   // resliced meanwhile
+    if (l.starts != madeFor || l.end != madeForEnd) return;   // resliced, or a marker moved, meanwhile
     l.processed = std::move (processed);
     l.pStarts = std::move (starts);
     l.pEnd = end;
@@ -614,7 +632,7 @@ bool SharedProject::fromValueTree (const juce::ValueTree& t)
             if (! slotOk (slot) || block == nullptr) continue;
             auto audio = decodeFlac (*block);
             if (audio == nullptr || audio->length() < 2 * kMinSliceSamples) continue;
-            const double gain = juce::jlimit (1.0, 65536.0, (double) child.getProperty ("gain", 1.0));   // 1.5.0
+            const double gain = juce::jlimit (1.0, 65536.0, finiteOr (child.getProperty ("gain", 1.0), 1.0));   // 1.5.0
             if (gain != 1.0) audio->audio.applyGain ((float) gain);
 
             auto& l = p.loops[(size_t) slot];
@@ -722,7 +740,7 @@ bool SharedProject::fromValueTree (const juce::ValueTree& t)
             const int c = child.getProperty ("index", -1);
             if (c < 0 || c >= kChains) continue;
             auto& chain = p.chains[(size_t) c];
-            chain.level = juce::jlimit (0.f, 2.f, (float) child.getProperty ("level", 1.0));
+            chain.level = juce::jlimit (0.f, 2.f, (float) finiteOr (child.getProperty ("level", 1.0), 1.0));
             for (int i = 0; i < kFxSlots; ++i)
             {
                 const auto f = split (child.getProperty ("s" + juce::String (i)).toString());
@@ -737,9 +755,9 @@ bool SharedProject::fromValueTree (const juce::ValueTree& t)
                     s.p[(size_t) k] = k < saved ? juce::jlimit (0.f, 1.f, f[3 + k].getFloatValue())
                                                 : fxInfo (s.type, s.mode).params[(size_t) k].def;
                 s.points.clear();
-                for (auto& tok : split (child.getProperty ("pts" + juce::String (i)).toString()))
+                for (auto& tok : juce::StringArray::fromTokens (child.getProperty ("pts" + juce::String (i)).toString(), ",", ""))
                 {
-                    const auto xy = juce::StringArray::fromTokens (tok, ":", "");
+                    const auto xy = split (tok, ":");
                     if (xy.size() < 2) continue;
                     s.points.push_back ({ juce::jlimit (0.f, 1.f, xy[0].getFloatValue()),
                                           juce::jlimit (0.f, 1.f, xy[1].getFloatValue()),

@@ -15,7 +15,7 @@ std::shared_ptr<Sample> stretchAndShift (const Sample& src, double lengthRatio, 
                                          const std::function<bool()>& cancelled)
 {
     const int n = src.length();
-    if (n <= 0 || lengthRatio <= 0.0) return nullptr;
+    if (n <= 0 || ! std::isfinite (lengthRatio) || lengthRatio <= 0.0 || ! std::isfinite (semitones)) return nullptr;
     const double ratio = juce::jlimit (0.25, 4.0, lengthRatio);
     if (std::abs (ratio - 1.0) < 1.0e-4 && std::abs (semitones) < 1.0e-3f) return nullptr;
 
@@ -45,6 +45,7 @@ std::shared_ptr<Sample> stretchAndShift (const Sample& src, double lengthRatio, 
         if (cancelled && cancelled()) return nullptr;
         const int inN = juce::jmin (kPiece, inLen - inDone);
         const int outEnd = inDone + inN >= inLen ? outLen : juce::roundToInt ((inDone + inN) * ratio);
+        if (outEnd <= outDone) break;   // a last sample or two that add nothing to the output: it is complete
         const float* inPtr[2] { in.getReadPointer (0, inDone), in.getReadPointer (1, inDone) };
         float* outPtr[2] { out.getWritePointer (0, outDone), out.getWritePointer (1, outDone) };
         stretch.process (inPtr, inN, outPtr, outEnd - outDone);

@@ -304,6 +304,42 @@ static void testShiftGrid()
     CHECK (p.cells.size() == 5 && p.cells.back().pitch == 5 && p.cells.back().start == 14, "shift: a changed part stays apart");
 }
 
+// The part Shift Grid cut off, changed by the player, stays a cell of its own (C-3 of docs/review-antigravity.md).
+static void testShiftAfterEdits()
+{
+    SharedProject sp;
+    load (sp, 0);
+    const auto& p = sp.project.pattern;
+    // a hit at 12..16 shifted by 2: 14..16, and its tail at 0..2
+    const auto shiftBack = [&] (int repeats, const std::function<void (Project&)>& change)
+    {
+        sp.edit ([&] (Project& pr)
+        {
+            pr.pattern.bars = 1;
+            pr.pattern.pids = { { 0, 0 } };
+            Cell c;
+            c.pid = 0;
+            c.start = 12;
+            c.length = 4;
+            c.repeats = repeats;
+            pr.pattern.cells = { c };
+            pat::shiftGrid (pr, 2, 120.0);
+            change (pr);
+            pat::shiftGrid (pr, -2, 120.0);
+        });
+        return p.cells.size();
+    };
+    CHECK (shiftBack (1, [] (Project&) {}) == 1 && p.cells[0].start == 12 && p.cells[0].length == 4, "shift after edits: untouched, the tail joins again");
+    CHECK (shiftBack (1, [] (Project& pr) { pat::resizeCell (pr, 0, 0, 2); }) == 1, "shift after edits: an edge put back where it was is no change");
+    CHECK (shiftBack (2, [] (Project& pr) { pat::resizeCell (pr, 0, 0, 1); }) == 2 && p.cells.back().length == 1, "shift after edits: a resized tail");
+    CHECK (shiftBack (2, [] (Project& pr) { pat::copyToNext (pr, 0); }) == 2 && p.cells[0].start == 0 && ! p.cells[0].wrapped, "shift after edits: a copy to the next cell");
+    CHECK (shiftBack (2, [] (Project& pr) { pat::placeCell (pr.pattern, 0, 2, true); }) == 2 && p.cells[0].start == 0 && ! p.cells[0].wrapped, "shift after edits: a dragged copy");
+    const auto beside = [] (Project& pr) { pat::copyToNext (pr, 0); pr.pattern.cells[1].wrapped = false; };
+    CHECK (shiftBack (2, [&] (Project& pr) { beside (pr); pat::moveCell (pr, 0, 4); }) == 3, "shift after edits: a moved tail");
+    CHECK (shiftBack (2, [&] (Project& pr) { beside (pr); pat::placeCell (pr.pattern, 0, 4, false); }) == 3, "shift after edits: a dragged tail");
+    CHECK (shiftBack (1, [] (Project& pr) { pat::cutCell (pr, 0, 1, 120.0); }) == 3, "shift after edits: a cut tail");
+}
+
 // 1.13.4: a preset's rhythm survives a coarse grid, and locked cells survive a change of grid.
 static void testPresetsAndGrids()
 {
@@ -702,22 +738,108 @@ static void testMarkersAndUndo()
     CHECK (sp.project.loadedCount() == 0 && sp.project.pattern.cells.empty(), "clear all");
 }
 
+// A full pattern longer than kMaxCells steps: nothing that would add a cell may push the last one out
+// (C-1 and C-2 of docs/review-antigravity.md).
+static void testFullPattern()
+{
+    SharedProject sp;
+    load (sp, 0);
+    juce::Random rng (4);
+    const auto& p = sp.project.pattern;
+    const auto setUp = [&] (bool full)
+    {
+        sp.edit ([full] (Project& pr)
+        {
+            auto& q = pr.pattern;
+            q.bars = 8;
+            q.beatsPerBar = 9;
+            q.beatUnit = 4;
+            q.division = 16;
+            q.pids = { { 0, 0 } };
+            q.cells.clear();
+            Cell c;
+            c.pid = 0;
+            c.length = 1;
+            for (c.start = 1; full && c.start < kMaxCells; ++c.start) q.cells.push_back (c);
+            c.start = 286;
+            c.length = 2;
+            c.locked = true;
+            q.cells.push_back (c);
+        });
+    };
+    const auto lastStays = [&] (size_t size)
+    {
+        return wellFormed (sp.project) && p.cells.size() == size && p.cells.back().start == 286 && p.cells.back().length == 2 && p.cells.back().locked;
+    };
+
+    int sixteenths = 0;
+    while (sixteenths < pat::kPresets && juce::String (pat::presetName (sixteenths)) != "Sixteenths") ++sixteenths;
+    setUp (false);
+    CHECK (p.totalSteps() == 288 && sixteenths < pat::kPresets, "full pattern: 288 steps, the preset exists");
+    sp.edit ([&] (Project& pr) { pat::applyPreset (pr, sixteenths, rng); });
+    CHECK (lastStays ((size_t) kMaxCells), "full pattern: a preset leaves the locked cell at the end");
+
+    setUp (true);
+    CHECK (lastStays ((size_t) kMaxCells), "full pattern: 256 cells");
+    sp.edit ([] (Project& pr) { pat::toggleLock (pr, 0); });
+    CHECK (lastStays ((size_t) kMaxCells), "full pattern: locking a gap");
+    setUp (true);
+    sp.edit ([] (Project& pr) { pat::copyToNext (pr, 254); });
+    CHECK (lastStays ((size_t) kMaxCells), "full pattern: copy to next");
+    setUp (true);
+    sp.edit ([] (Project& pr) { pat::shiftGrid (pr, 1, 120.0); });
+    CHECK (lastStays ((size_t) kMaxCells) && p.cells.front().start == 1, "full pattern: a shift that has to cut a cell does nothing");
+    sp.edit ([] (Project& pr) { pat::shiftGrid (pr, 2, 120.0); });
+    CHECK (p.cells.size() == (size_t) kMaxCells && p.cells.front().start == 0 && p.cells.front().length == 2, "full pattern: one that cuts nothing works");
+
+    setUp (true);
+    sp.edit ([] (Project& pr) { pr.pattern.cells.erase (pr.pattern.cells.begin()); });
+    sp.edit ([] (Project& pr) { pat::shiftGrid (pr, 1, 120.0); });
+    CHECK (wellFormed (sp.project) && p.cells.size() == (size_t) kMaxCells && p.cells.front().wrapped && p.cells.back().start == 287,
+           "full pattern: with room for one more, the cell is cut");
+}
+
 static void testProcessed()
 {
     SharedProject sp;
     load (sp, 0);
     const auto id = sp.project.loops[0].id;
     auto buf = makeHits();
-    sp.installProcessed (0, id + 1, buf, sp.project.loops[0].starts, buf->length(), 140.0, 0.f);
+    const auto& loop = sp.project.loops[0];
+    sp.installProcessed (0, id + 1, loop.starts, loop.end, buf, sp.project.loops[0].starts, buf->length(), 140.0, 0.f);
     CHECK (sp.project.loops[0].processed == nullptr, "processed: stale loop id ignored");
-    sp.installProcessed (0, id, buf, { 0 }, buf->length(), 140.0, 0.f);
+    sp.installProcessed (0, id, { 0 }, loop.end, buf, { 0 }, buf->length(), 140.0, 0.f);
     CHECK (sp.project.loops[0].processed == nullptr, "processed: stale slicing ignored");
+    const auto before = loop.starts;                  // a marker moved while the worker stretched: as many slices, other places
+    sp.moveMarker (0, 2, before[2] + 500);
+    sp.installProcessed (0, id, before, loop.end, buf, before, buf->length(), 140.0, 0.f);
+    CHECK (loop.starts != before && loop.processed == nullptr && loop.pId == 0, "processed: made before a marker moved, ignored");
     const bool couldUndo = sp.canUndo();
-    sp.installProcessed (0, id, buf, sp.project.loops[0].starts, buf->length(), 140.0, 1.f);
+    sp.installProcessed (0, id, loop.starts, loop.end, buf, sp.project.loops[0].starts, buf->length(), 140.0, 1.f);
     CHECK (sp.project.loops[0].processed != nullptr && sp.canUndo() == couldUndo, "processed: installed, not undoable");
     sp.edit ([] (Project& p) { p.globalPitch = 1; });
     sp.undo();
     CHECK (sp.project.loops[0].processed != nullptr, "processed: survives undo of an unrelated edit");
+
+    // undo to where the loop's own audio is what should play: no waiting for the worker (D-4)
+    const auto install = [&] (float semis) { sp.installProcessed (0, id, loop.starts, loop.end, buf, loop.starts, buf->length(), loop.tempo, semis); };
+    sp.edit ([] (Project& p) { p.loops[0].pitch = 12; });
+    install (12.f);
+    sp.undo();
+    CHECK (loop.pitch == 0 && loop.processed == nullptr, "processed: undoing a pitch plays the loop's own audio at once");
+    sp.redo();
+    install (12.f);
+    sp.edit ([] (Project& p) { p.loops[0].gainDb = -3.f; });
+    sp.undo();
+    CHECK (loop.pitch == 12 && loop.processed != nullptr, "processed: a pitched loop keeps its audio through undo");
+    sp.undo();
+    sp.edit ([] (Project& p) { p.loops[0].stretch = false; });
+    sp.edit ([] (Project& p) { p.loops[0].stretch = true; });
+    sp.installProcessed (0, id, loop.starts, loop.end, buf, loop.starts, buf->length(), loop.tempo * 1.5, 0.f);
+    sp.undo();
+    CHECK (! loop.stretch && loop.processed == nullptr, "processed: undoing Stretch plays the loop's own audio at once");
+    sp.redo();
+    install (1.f);
 
     std::weak_ptr<const Sample> watch = sp.project.loops[0].processed;
     buf.reset();
@@ -813,6 +935,124 @@ static void testStateEdges()
     SharedProject e;
     e.fromValueTree (d.toValueTree());
     CHECK (e.toValueTree().isEquivalentTo (d.toValueTree()), "state: loud audio is stable over a second cycle");
+}
+
+// The audio codec the state uses, given what it should never be given.
+static void testFlacEdges()
+{
+    juce::AudioBuffer<float> odd (2, 4096);
+    odd.clear();
+    odd.setSample (0, 0, std::numeric_limits<float>::quiet_NaN());
+    odd.setSample (0, 1, std::numeric_limits<float>::infinity());
+    odd.setSample (0, 2, 1000.f);
+    odd.setSample (0, 3, -1000.f);
+    odd.setSample (0, 4, 0.25f);
+    juce::MemoryBlock flac;
+    encodeFlac (odd, kTestSr, flac);
+    const auto got = decodeFlac (flac);
+    auto at = [&] (int i) { return got->audio.getSample (0, i); };
+    CHECK (got != nullptr && at (0) == 0.f && at (1) == 0.f, "flac: NaN and Inf are saved as silence");
+    CHECK (got != nullptr && at (2) > 0.99f && at (3) < -0.99f && at (4) == 0.25f, "flac: past full scale is clipped, the right way up");
+
+    // a block cut short keeps what is there
+    const auto hits = makeHits();
+    encodeFlac (hits->audio, kTestSr, flac);
+    const auto cut = decodeFlac (juce::MemoryBlock (flac.getData(), flac.getSize() / 2));
+    CHECK (cut != nullptr && cut->length() == hits->length()
+               && std::abs (cut->audio.getSample (0, 1000) - hits->audio.getSample (0, 1000)) < 1.0e-5f
+               && cut->audio.getMagnitude (cut->length() - 1000, 1000) == 0.f,
+           "flac: a block cut short plays up to the cut, then silence");
+
+    // a header claiming more samples than any loop has: the low 32 bits of the count are bytes 22-25
+    auto claim = [&flac] (juce::uint32 samples)
+    {
+        auto bad = flac;
+        for (int i = 0; i < 4; ++i) bad[22 + i] = (char) (samples >> (24 - 8 * i));
+        return decodeFlac (bad);
+    };
+    CHECK (claim (100000000u) == nullptr, "flac: a header claiming too much audio is refused");
+    CHECK (claim (0x90000000u) == nullptr, "flac: and one past the range of int");
+
+    juce::AudioBuffer<float> three (3, 4096);
+    three.clear();
+    three.setSample (1, 7, 0.5f);
+    CHECK (encodeFlac (three, kTestSr, flac) && decodeFlac (flac)->audio.getSample (1, 7) == 0.5f,
+           "flac: of more than two channels the first two are saved");
+}
+
+// Numbers a damaged state can hold that are not numbers. JUCE reads the text "nan" as NaN, and
+// jlimit lets it through.
+static void testStateNotNumbers()
+{
+    SharedProject a;
+    load (a, 0);
+    a.edit ([] (Project& p)
+    {
+        p.chains[2].slots[0] = defaultSlot (FxType::Shaper);
+        p.chains[2].slots[0].points = { { 0.f, 1.f }, { 1.f, 0.f } };
+    });
+    auto tree = a.toValueTree();
+    for (auto child : tree)
+    {
+        if (child.hasType ("LOOP"))  child.setProperty ("gain", std::numeric_limits<double>::quiet_NaN(), nullptr);
+        if (child.hasType ("CHAIN")) child.setProperty ("level", std::numeric_limits<double>::quiet_NaN(), nullptr);
+    }
+    SharedProject b;
+    b.fromValueTree (tree);
+    const auto& audio = b.project.loops[0].source->audio;
+    CHECK (std::isfinite (audio.getSample (0, 1000)) && audio.getSample (0, 1000) != 0.f, "state: a gain that is not a number is left out");
+    CHECK (b.project.chains[2].level == 1.f, "state: a level that is not a number loads as 100 %");
+
+    for (const char* word : { "nan", "inf" })
+    {
+        tree = a.toValueTree();
+        auto spoil = [word] (juce::ValueTree t, const char* id)      // every number in the text
+        {
+            juce::String out;
+            bool inNumber = false;
+            for (auto c : t.getProperty (id).toString())
+            {
+                const bool number = juce::String ("0123456789.-+e").containsChar (c);
+                if (! number) out << juce::String::charToString (c);
+                else if (! inNumber) out << word;
+                inNumber = number;
+            }
+            t.setProperty (id, out, nullptr);
+        };
+        spoil (tree, "guide");
+        for (auto child : tree)
+        {
+            if (child.hasType ("LOOP"))    for (auto* id : { "slicing", "mix" }) spoil (child, id);
+            if (child.hasType ("PATTERN")) for (auto* id : { "shape", "cells" }) spoil (child, id);
+            if (child.hasType ("CHAIN"))   for (auto* id : { "pts0", "pts1", "pts2", "pts3" }) spoil (child, id);
+            if (child.hasType ("CHAIN"))
+                for (int i = 0; i < kFxSlots; ++i)                   // the type, mode and on switch stay
+                {
+                    auto f = juce::StringArray::fromTokens (child.getProperty ("s" + juce::String (i)).toString(), ",", "");
+                    for (int k = 3; k < f.size(); ++k) f.set (k, word);
+                    child.setProperty ("s" + juce::String (i), f.joinIntoString (","), nullptr);
+                }
+        }
+        SharedProject c;
+        c.fromValueTree (tree);
+        const auto& p = c.project;
+        const auto& l = p.loops[0];
+        bool ok = std::isfinite (p.guide.volumeDb) && std::isfinite (p.guide.duck) && std::isfinite (p.pattern.swing)
+                  && std::isfinite (l.tempo) && std::isfinite (l.gainDb) && std::isfinite (l.slicing.sensitivity)
+                  && std::isfinite (l.slicing.rangeStart) && std::isfinite (l.slicing.rangeEnd)
+                  && std::isfinite (l.slicing.declickMs) && std::isfinite (l.slicing.gridBpm);
+        for (auto& cell : p.pattern.cells)
+            for (float v : { cell.gate, cell.fadeIn, cell.fadeOut, cell.curveIn, cell.curveOut, cell.gainDb, cell.offset, cell.skip, cell.slide })
+                ok = ok && std::isfinite (v);
+        for (auto& chain : p.chains)
+            for (auto& s : chain.slots)
+            {
+                for (float v : s.p) ok = ok && std::isfinite (v);
+                for (auto& pt : s.points) ok = ok && std::isfinite (pt.x) && std::isfinite (pt.y) && std::isfinite (pt.curve);
+            }
+        CHECK (ok && l.loaded() && ! p.pattern.cells.empty() && p.chains[2].slots[0].points.size() == 2 && wellFormed (p),
+               "state: text that is not a number loads as 0");
+    }
 }
 
 // 1.8 widens a slot to 12 knobs. Slots saved with 8 knobs still load; the new knobs take their defaults.
@@ -1055,13 +1295,17 @@ int main()
     testPresetLibrary();
     testCellOps();
     testShiftGrid();
+    testShiftAfterEdits();
     testPresetsAndGrids();
     testCutCell();
     testMarkersAndUndo();
     testMoveMarker();
+    testFullPattern();
     testProcessed();
     testState();
     testStateEdges();
+    testFlacEdges();
+    testStateNotNumbers();
     testTwelveKnobs();
     testMigration();
     testGlitchMigration();

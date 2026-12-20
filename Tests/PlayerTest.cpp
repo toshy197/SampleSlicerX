@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <new>
+#include <thread>
 
 using namespace cs;
 
@@ -78,7 +79,8 @@ struct Out
     float at (int i) const { return dry.getSample (0, i); }
 };
 
-struct Note { int at, note; bool on; };
+struct Note { int at, note; bool on; };   // note kAllNotes / kAllSound: the controller that stops every note
+constexpr int kAllNotes = -1, kAllSound = -2;
 
 static Out run (const Project& pr, const Macros& m, int total, int block = 512, bool playing = true,
                 std::vector<Note> notes = {}, Player* external = nullptr)
@@ -103,7 +105,9 @@ static Out run (const Project& pr, const Macros& m, int total, int block = 512, 
         midi.clear();
         for (auto& e : notes)
             if (e.at >= pos && e.at < pos + n)
-                midi.addEvent (e.on ? juce::MidiMessage::noteOn (1, e.note, 1.0f)
+                midi.addEvent (e.note == kAllNotes ? juce::MidiMessage::allNotesOff (1)
+                               : e.note == kAllSound ? juce::MidiMessage::allSoundOff (1)
+                               : e.on ? juce::MidiMessage::noteOn (1, e.note, 1.0f)
                                     : juce::MidiMessage::noteOff (1, e.note), e.at - pos);
         PlayerOutput out;
         for (int c = 0; c < 2; ++c)
@@ -367,6 +371,16 @@ static void testCutParts()
     CHECK (g.at ((int) (2 * kStep) + 100) == 0.f && std::abs (g.at (beat (1) + 200) - sine (beat (1) + 200)) < 1.0e-4f,
            "cut parts: a gated part ends, the next still plays on");
 
+    auto drum = pr;                                  // Drum: only the last part rings on, so the parts never sound together
+    drum.loops[0].drum = true;
+    drum.pattern.cells[0].length = 8;
+    addCell (drum, 12, 4, 0);
+    drum.pattern.cells[1].gainDb = -60.f;            // a silent hit, to hear what it cuts
+    const auto ring = run (drum, {}, kBar), ringCut = run (cut (drum, { 4 }), {}, kBar);
+    CHECK (std::abs (ring.at (beat (2) + 1100) - sine (beat (2) + 1100)) < 1.0e-4f && worst (ring, ringCut) < 1.0e-4f,
+           "cut parts: a cut is not heard with Drum on either");
+    CHECK (ringCut.dry.getMagnitude (beat (3) + 200, kBar - beat (3) - 200) == 0.f, "cut parts: with Drum on the next hit stops every part");
+
     auto beyond = pr;                                // nothing of the slice left: silent
     beyond.pattern.cells[0].skip = 9.f;
     CHECK (silent (run (beyond, {}, kBar).dry), "cut parts: a part past the end of its slice is silent");
@@ -547,6 +561,13 @@ static void testMidiAndPreview()
     CHECK (near (o.at (300), 0.3f), "midi is polyphonic");
     o = run (pr, {}, 20000, 512, false, { { 0, kRootNote, true }, { 2000, kRootNote, false } });
     CHECK (near (o.at (1900), 0.1f) && o.at (2000 + 300) == 0.f && o.at (2000 + 100) > 0.f, "note off releases over 5 ms");
+    for (const int stop : { kAllNotes, kAllSound })   // in its place among the notes, also inside one block (B-5)
+    {
+        o = run (pr, {}, 20000, 512, false, { { 0, kRootNote, true }, { 128, stop, false } });
+        CHECK (near (o.at (120), 0.1f) && o.at (128 + 300) == 0.f, "all notes off stops a note of the same block");
+        o = run (pr, {}, 20000, 512, false, { { 0, kRootNote, true }, { 1400, stop, false }, { 1400, kRootNote + 2, true } });
+        CHECK (near (o.at (1390), 0.1f) && near (o.at (1400 + 300), 0.3f), "all notes off comes when it is sent, and a note after it plays");
+    }
     o = run (pr, {}, 20000, 512, false, { { 0, kRootNote + 40, true }, { 0, 10, true } });
     CHECK (silent (o.dry), "unmapped notes are ignored");
 
@@ -569,6 +590,43 @@ static void testMidiAndPreview()
     o = run (pr, {}, 4096, 512, false, {}, &p);
     CHECK (o.at (1000) == 0.f && p.activeVoices() == 0, "preview stops");
 
+    p.preview ({ kMaxLoops, 0 });
+    o = run (pr, {}, 4096, 512, false, {}, &p);
+    CHECK (silent (o.dry), "preview of a loop past the last one plays nothing");
+
+    // Previews asked for one after the other while the audio runs: each plays its own slice with its own gain,
+    // here slice 0 in full or slice 3 silent, never slice 3 in full (B-11)
+    {
+        std::atomic<bool> stop { false };
+        std::thread clicks ([&]
+        {
+            while (! stop) { p.preview ({ 0, 0 }); p.preview ({ 0, 3 }, 0.f, -100.f); }
+        });
+        int mixed = 0, heard = 0;
+        for (int i = 0; i < 3000; ++i)
+        {
+            const float v = run (pr, {}, 512, 512, false, {}, &p).at (511);   // the one before has faded by now
+            heard += near (v, 0.1f) ? 1 : 0;
+            mixed += near (v, 0.1f) || v == 0.f ? 0 : 1;
+        }
+        stop = true;
+        clicks.join();
+        std::printf ("previews while the audio runs: %d heard, %d mixed up\n", heard, mixed);
+        CHECK (heard > 0 && mixed == 0, "previews never mix two requests");
+    }
+
+    // a voice longer than an int of samples (a slow, long loop pitched far down) plays, it does not stop at once (B-10)
+    auto slow = makeProject();
+    auto longest = std::make_shared<Sample>();
+    longest->sampleRate = 1.0;
+    longest->audio.setSize (2, 100000);
+    for (int c = 0; c < 2; ++c) juce::FloatVectorOperations::fill (longest->audio.getWritePointer (c), 0.5f, 100000);
+    slow.loops[0].source = longest;
+    slow.loops[0].starts = { 0 };
+    slow.loops[0].end = 100000;
+    o = run (slow, {}, 4096, 512, false, { { 0, kRootNote, true } });
+    CHECK (near (o.at (4000), 0.5f), "a voice of more samples than an int holds plays");
+
     std::vector<Note> many;
     for (int i = 0; i < 40; ++i)
         many.push_back ({ i, kRootNote + i % 4, true });
@@ -588,6 +646,23 @@ static void testMidiAndPreview()
     std::printf ("replaced audio: level %.3f, largest step %.4f\n", last, jump);
     CHECK (last > 1.f && jump < 0.02f * last, "replaced audio fades its voices out, no step");
     CHECK (q.activeVoices() == 0 && o.at ((int) (0.005 * kTestSr) + 2) == 0.f, "replaced audio is silent after 5 ms");
+
+    // a silenced or quiet loop that goes away fades out from its own level, not from full (B-6)
+    for (const bool replaced : { false, true })
+        for (const bool muted : { true, false })
+        {
+            auto quiet = quarters();
+            quiet.loops[0].mute = muted;
+            quiet.loops[0].gainDb = -40.f;
+            Player g;
+            g.prepare (kTestSr);
+            run (quiet, {}, 1024, 512, false, { { 0, kRootNote + 3, true } }, &g);
+            auto after = quarters();
+            if (replaced) after.loops[0].id = 99;
+            else after.loops[0] = Loop {};
+            const float loudest = run (after, {}, 512, 512, false, {}, &g).dry.getMagnitude (0, 512);
+            CHECK (muted ? loudest == 0.f : loudest > 0.f && loudest < 0.0041f, "a loop taken away keeps its level while it fades");
+        }
 
     Player h;                                         // the fading voice reads the old audio, kept alive by it
     h.prepare (kTestSr);
@@ -705,6 +780,12 @@ static void testRenderAndSafety()
         if (! finite || round == 39) CHECK (finite, "fuzz: output stays finite and bounded");
         if (! finite) break;
     }
+
+    auto endless = makeProject();                     // 8 bars of 16/1 at 20 BPM, 8 passes, 192 kHz: 2.4 thousand million samples (B-10)
+    endless.pattern.bars = 8;
+    endless.pattern.beatsPerBar = 16;
+    endless.pattern.beatUnit = 1;
+    CHECK (renderMix (endless, {}, 192000.0, 20.0, 8, 2.0).getNumSamples() == 0, "a bounce too long for memory gives nothing");
 
     CHECK (allocations == 0, "process() makes no C++ allocations");
 }

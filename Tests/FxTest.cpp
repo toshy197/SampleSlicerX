@@ -6,6 +6,7 @@
 #include "Core/StretchWorker.h"
 #include <atomic>
 #include <cstdlib>
+#include <limits>
 #include <new>
 #include <set>
 
@@ -655,7 +656,8 @@ static void testSyncedNotes()
     }
 }
 
-// The schedule the editor draws is the one the audio plays: an event without an action passes the input.
+// The schedule the editor draws is the one the audio plays: an event without an action passes the input, once the
+// event before it has faded out (a 1 ms time constant: under float's last bit within 20 ms).
 static void testGlitchSchedule()
 {
     ImpulseResponses irs;
@@ -689,9 +691,9 @@ static void testGlitchSchedule()
     for (int e = 1; e < events - 1; ++e)
     {
         float worst = 0.f;
-        for (int i = startOf (e); i < startOf (e + 1); ++i)
-            worst = juce::jmax (worst, std::abs (out.getSample (0, i) - in.getSample (0, i)));
         const int action = glitchAction (slot, first + e, 5);
+        for (int i = startOf (e) + (action == 0 ? (int) (0.02 * kTestSr) : 0); i < startOf (e + 1); ++i)
+            worst = juce::jmax (worst, std::abs (out.getSample (0, i) - in.getSample (0, i)));
         (action == 0 ? quiet : busy)++;
         if ((action == 0) == (worst == 0.f)) ++right;
     }
@@ -873,12 +875,15 @@ static std::pair<double, double> fingerprint (const FxSlot& slot)
 // a slot from 1.9 plays what it played. The numbers were taken from the 1.9 code (commit 8c482b1).
 // "glitch Free" is from 1.13.4: an event is no longer rounded to whole samples, which drifted off the beat.
 // With the rounding put back it gave the 1.9 numbers (12133.4321, -1495.43565).
+// Both Glitch numbers changed again after 1.13.4, for two clicks taken out and nothing else: the 1 ms back to the
+// input after an event, and the fade where octave up starts its loop again (A-2 and A-3 of
+// docs/review-antigravity.md). Before them: Free 12132.1732, -3633.92552; Sync (as in 1.9) 11814.8613, -200.507652.
 static void testSameSoundAs19()
 {
     struct Case { const char* name; const char* values; double energy, shape; };
     const Case cases[] {
-        { "glitch Free", "6,0,1,0.4,0.2,0.2,0.1,0.45,0,0,1,0,0,0,0", 12132.1732, -3633.92552 },   // 1.13.4, see above
-        { "glitch Sync", "6,1,1,0.4,0.2,0.2,0.1,0.45,0,0,1,0,0,0,0", 11814.8613, -200.507652 },
+        { "glitch Free", "6,0,1,0.4,0.2,0.2,0.1,0.45,0,0,1,0,0,0,0", 12120.4936, -3652.73421 },   // see above
+        { "glitch Sync", "6,1,1,0.4,0.2,0.2,0.1,0.45,0,0,1,0,0,0,0", 11803.553, -221.416337 },    // see above
         { "grains Free", "7,0,1,0.3,0.4,0.35,0.3,0.5,0.4,0.3,0.8,0,0,0,0", 3869.5873, 6402.44144 },
         { "grains Sync", "7,1,1,0.3,0.4,0.35,0.3,0.5,0.4,0.3,0.8,0,0,0,0", 1523.15129, 4512.83516 },
     };
@@ -1763,6 +1768,154 @@ static void testTypedValues()
     CHECK (std::abs (fxValueFromText (cutoff, "2.5k") - fxValueFromText (cutoff, "2500 Hz")) < 1.0e-6f, "2.5k is 2500 Hz");
 }
 
+// After 1.13.4 (A-1 to A-5 of docs/review-antigravity.md), at the lowest and the highest usual sample rate.
+static void testNoClicksAnyRate()
+{
+    float crushHolds[2] {}, subLevel[2] {};
+    int which = 0;
+    for (const double sr : { 44100.0, 192000.0 })
+    {
+        ImpulseResponses irs;
+        irs.prepare (sr);
+        FxProcessor fx, clean;
+        fx.prepare (sr, irs, 5);
+        clean.prepare (sr, irs, 5);
+        const auto playOn = [] (FxProcessor& on, const FxSlot& slot, Buffer& b, int64_t from)
+        {
+            for (int pos = 0; pos < b.getNumSamples(); pos += 512)
+            {
+                FxContext ctx;
+                ctx.bpm = 120.0;
+                ctx.position = from + pos;
+                on.process (slot, b.getWritePointer (0, pos), b.getWritePointer (1, pos), juce::jmin (512, b.getNumSamples() - pos), ctx);
+            }
+        };
+        const auto play = [&] (const FxSlot& slot, Buffer& b, int64_t from) { playOn (fx, slot, b, from); };
+        const auto tone = [sr] (double hz, float peak, double seconds)
+        {
+            Buffer b (2, (int) (seconds * sr));
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, peak * (float) std::sin (kTwoPi * hz * i / sr));
+            return b;
+        };
+        const auto report = [sr] (bool ok, const char* what) { CHECK (ok, (juce::String (what) + " at " + juce::String (sr)).toRawUTF8()); };
+
+        // Glitch: no step at the end of an event, nor where octave up starts its loop again
+        for (int action = glitchp::stutter; action <= glitchp::octave; ++action)
+        {
+            auto slot = defaultSlot (FxType::Glitch);
+            for (int k = glitchp::stutter; k <= glitchp::octave; ++k) slot.p[k] = k == action ? 0.5f : 0.f;
+            slot.p[glitchp::mix] = 1.f;
+            const double period = glitchPeriod (slot, sr, 120.0);
+            const auto actionAt = [&] (int i) { return glitchAction (slot, (int64_t) std::floor (i / period), 5); };
+            auto b = tone (113.7, 0.5f, 10.0);   // no event ends where the tone is at 0
+            fx.reset();
+            play (slot, b, 0);
+            float step = 0.f;
+            for (int i = 1; i < b.getNumSamples(); ++i)
+                if (action != glitchp::drop || actionAt (i) == 0)   // a drop starts at full level, on purpose
+                    step = juce::jmax (step, std::abs (b.getSample (0, i) - b.getSample (0, i - 1)));
+            std::printf ("glitch action %d at %.0f Hz: largest step %.4f\n", action, sr, step);
+            report (step < 0.04f, "glitch: no click inside or after an event");
+
+            // two broken blocks (the second leaves its NaNs at the start of the cleared ring), then a good one
+            // right at the start of an event: it plays as on an effect that never saw them
+            bool recovers = true;
+            for (int e = 1; e < 40; ++e)
+            {
+                const auto start = (int64_t) std::ceil (e * period);
+                auto bad = tone (113.7, 0.5f, 1024.5 / sr), good = bad, want = bad;
+                for (int c = 0; c < 2; ++c)
+                    juce::FloatVectorOperations::fill (bad.getWritePointer (c), std::numeric_limits<float>::quiet_NaN(), bad.getNumSamples());
+                play (slot, bad, start - bad.getNumSamples());
+                play (slot, good, start);
+                clean.reset();
+                playOn (clean, slot, want, start);
+                recovers = recovers && bad.getMagnitude (0, bad.getNumSamples()) == 0.f && finite (good) && difference (good, want) == 0.f;
+            }
+            report (recovers, "glitch: plays again right after a broken block");
+        }
+
+        // Bit Crush holds and the DC filter last as long at any rate
+        auto crush = defaultSlot (FxType::Distortion, 5);
+        crush.p[crushp::bits] = 0.f;
+        crush.p[crushp::rate] = crush.p[crushp::tone] = crush.p[kMixParam] = 1.f;
+        crush.p[distp::jitter] = 0.f;
+        crush.p[crushp::output] = 0.5f;
+        const auto changes = [&] (float rate)
+        {
+            crush.p[crushp::rate] = rate;
+            auto b = tone (97.0, 0.9f, 1.0);
+            fx.reset();
+            play (crush, b, 0);
+            int n = 0;
+            for (int i = 1; i < b.getNumSamples(); ++i) n += std::abs (b.getSample (0, i) - b.getSample (0, i - 1)) > 1.0e-4f ? 1 : 0;
+            return (float) n;
+        };
+        crushHolds[which] = changes (1.f);
+        report (changes (0.f) > 0.9 * sr, "bitcrush: Rate 0 holds nothing");
+        auto soft = defaultSlot (FxType::Distortion, 0);
+        soft.p[distp::tone] = soft.p[kMixParam] = 1.f;
+        auto low = tone (30.0, 0.01f, 1.0);
+        fx.reset();
+        play (soft, low, 0);
+        subLevel[which] = juce::Decibels::gainToDecibels (low.getRMSLevel (0, low.getNumSamples() / 2, low.getNumSamples() / 2));
+
+        // OTT on a level falling from -50 to -90 dBFS: its gain comes down smoothly
+        auto ott = defaultSlot (FxType::Dynamics, 1);
+        ott.p[ottp::depth] = ott.p[dynp::up] = ott.p[kMixParam] = 1.f;
+        ott.p[dynp::autoGain] = ott.p[dynp::limit] = ott.p[dynp::clip] = 0.f;
+        ott.p[dynp::makeup] = 0.5f;
+        Buffer fall (2, (int) sr);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < fall.getNumSamples(); ++i) fall.setSample (c, i, std::pow (10.f, (-50.f - 40.f * (float) i / (float) sr) / 20.f));
+        const auto before = fall;
+        fx.reset();
+        play (ott, fall, 0);
+        float jump = 0.f, most = 0.f, last = 0.f;
+        for (int i = (int) (0.1 * sr); i < fall.getNumSamples(); ++i)
+        {
+            const float gain = juce::Decibels::gainToDecibels (std::abs (fall.getSample (0, i) / before.getSample (0, i)));
+            if (last != 0.f) jump = juce::jmax (jump, std::abs (gain - last));
+            most = juce::jmax (most, gain);
+            last = gain;
+        }
+        std::printf ("OTT at %.0f Hz on a falling level: at most %.2f dB of lift, largest step %.3f dB, %.2f dB at the end\n", sr, most, jump, last);
+        report (jump < 0.2f && most > 12.f && std::abs (last) < 0.3f, "dynamics: OTT lets go of a tail smoothly");
+        ++which;
+    }
+    std::printf ("bitcrush Rate 100 %%: %.0f and %.0f levels a second; 30 Hz through Soft Clip: %.2f and %.2f dB\n",
+                 crushHolds[0], crushHolds[1], subLevel[0], subLevel[1]);
+    CHECK (std::abs (crushHolds[0] - crushHolds[1]) < 0.02f * crushHolds[0], "bitcrush: the same hold time at 44.1 and 192 kHz");
+    CHECK (std::abs (subLevel[0] - subLevel[1]) < 0.1f, "distortion: the same lows at 44.1 and 192 kHz");
+}
+
+// 140 BPM, a dotted 1/8 at 44.1 kHz: the echo is 14175.000000000002 samples, and rounding made the ring read one
+// sample past its end each time round (a debug build stops there).
+static void testDelayRounding()
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    FxProcessor fx;
+    fx.prepare (kTestSr, irs);
+    auto echo = defaultSlot (FxType::Delay, 0);
+    echo.p[delayp::sync] = echo.p[kMixParam] = 1.f;
+    echo.p[delayp::time] = 7.f / 11.f;
+    echo.p[delayp::feedback] = echo.p[delayp::flutter] = 0.f;
+    Buffer b (2, (int) (9 * kTestSr));
+    for (int c = 0; c < 2; ++c) juce::FloatVectorOperations::fill (b.getWritePointer (c), 0.5f, b.getNumSamples());
+    for (int pos = 0; pos < b.getNumSamples(); pos += 512)
+    {
+        FxContext ctx;
+        ctx.bpm = 140.0;
+        ctx.position = pos;
+        fx.process (echo, b.getWritePointer (0, pos), b.getWritePointer (1, pos), juce::jmin (512, b.getNumSamples() - pos), ctx);
+    }
+    float step = 0.f;
+    for (int i = (int) kTestSr; i < b.getNumSamples(); ++i) step = juce::jmax (step, std::abs (b.getSample (0, i) - b.getSample (0, i - 1)));
+    CHECK (step < 0.01f, "delay: an echo a hair over a whole sample reads inside its buffer");
+}
+
 int main()
 {
     testCellPitchIsHeard();
@@ -1777,6 +1930,7 @@ int main()
     testGlitchSync();
     testGlitchLevel();
     testSyncedNotes();
+    testNoClicksAnyRate();
     testGlitchSchedule();
     testDisplayPosition();
     testGrainsParams();
@@ -1796,6 +1950,7 @@ int main()
     testConvolveRates();
     testSwitchIsCheap();
     testIdleCost();
+    testDelayRounding();
     CHECK (allocations == 0, "no C++ allocations while processing");
     return testResult();
 }

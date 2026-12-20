@@ -33,6 +33,9 @@ private:
     int64_t freePosition = 0;           // timeline for the effects while stopped
 };
 
+// The longest bounce, in samples: 2 GB of audio, 101 minutes at 44.1 kHz or 23 at 192. A longer one comes back empty.
+constexpr double kLongestMix = 268435456.0;
+
 // Offline bounce of `laps` passes of the sequence with effects and a tail. No guide. It starts at
 // `startPpq` on the song timeline: random choices are hashed by position, so a bounce from the lap
 // the host is on renders what played there.

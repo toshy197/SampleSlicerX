@@ -51,13 +51,15 @@ struct CurveEditor : juce::Component
     }
     float playheadX() const { return shownPhase >= 0.f ? toScreen ({ shownPhase, 0.f }).x : -1.f; }
 
-    // Changes the points; a preset becomes Custom first, in the same step.
+    // Changes the points; a preset becomes Custom first, in the same step. `view` waits while a button is
+    // down, so the slot may hold another effect or fewer points than shown (the DAW loading a state).
     void editPoints (const std::function<void (std::vector<cs::ShapePoint>&)>& fn, bool gesture)
     {
         const int c = chain, sl = slot, custom = customMode();
         auto change = [c, sl, custom, &fn] (cs::Project& p)
         {
             auto& s = p.chains[(size_t) c].slots[(size_t) sl];
+            if (s.type != cs::FxType::Shaper) return;
             if (s.mode != custom)
             {
                 s.points = cs::shaperPreset (s.mode);
@@ -141,13 +143,13 @@ struct CurveEditor : juce::Component
         const auto& pts = points();
         p.x = juce::jlimit (i > 0 ? pts[(size_t) i - 1].x : 0.f, i + 1 < (int) pts.size() ? pts[(size_t) i + 1].x : 1.f, p.x);
         p.curve = pts[(size_t) i].curve;
-        editPoints ([i, p] (std::vector<cs::ShapePoint>& v) { v[(size_t) i] = p; }, true);
+        editPoints ([i, p] (std::vector<cs::ShapePoint>& v) { if (i < (int) v.size()) v[(size_t) i] = p; }, true);
     }
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
         const int i = pointAt (e.position);
         if (i < 0 || points().size() <= 2) return;
-        editPoints ([i] (std::vector<cs::ShapePoint>& v) { v.erase (v.begin() + i); }, false);
+        editPoints ([i] (std::vector<cs::ShapePoint>& v) { if (i < (int) v.size() && v.size() > 2) v.erase (v.begin() + i); }, false);
         select (-1);
     }
 };
