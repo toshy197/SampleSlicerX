@@ -471,7 +471,8 @@ juce::ValueTree SharedProject::toValueTree() const
     for (auto& r : pat.pids) pids.add (juce::String (r.loop) + ":" + juce::String (r.slice));
     for (auto& c : pat.cells)
         cells.add (join ({ c.start, c.length, c.pid, (int) c.locked, c.gate, c.repeats, c.fadeIn, c.fadeOut,
-                           c.curveIn, c.curveOut, c.gainDb, c.pitch, (int) c.bus1, (int) c.bus2, c.offset, c.skip, c.slide }));
+                           c.curveIn, c.curveOut, c.gainDb, c.pitch, (int) c.bus1, (int) c.bus2, c.offset, c.skip, c.slide,
+                           (int) c.wrapped }));
     for (auto& r : p.keyMap) keys.add (juce::String (r.loop) + ":" + juce::String (r.slice));
     pt.setProperty ("pids", pids.joinIntoString (";"), nullptr);
     pt.setProperty ("cells", cells.joinIntoString (";"), nullptr);
@@ -708,6 +709,7 @@ bool SharedProject::fromValueTree (const juce::ValueTree& t)
                 c.offset = f.size() > 14 ? juce::jlimit (kMinCellOffset, kMaxCellOffset, f[14].getFloatValue()) : 0.f;
                 c.skip = f.size() > 15 ? juce::jlimit (0.f, kMaxSkipBeats, f[15].getFloatValue()) : 0.f;   // 0.8.2
                 c.slide = f.size() > 16 ? juce::jlimit (-kMaxSlideBeats, kMaxSlideBeats, f[16].getFloatValue()) : 0.f;   // 1.2.0
+                c.wrapped = f.size() > 17 && f[17].getIntValue() != 0;   // 1.13.4
                 pat.cells.push_back (c);
             }
             const auto keys = juce::StringArray::fromTokens (child.getProperty ("keys").toString(), ";", "");

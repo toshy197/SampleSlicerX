@@ -547,8 +547,8 @@ struct GlitchGraph : LiveGraph
     double period() const
     {
         const auto& d = display();
-        return (double) cs::glitchPeriod (fx(), (double) d.sampleRate.load (std::memory_order_relaxed),
-                                          (double) d.bpm.load (std::memory_order_relaxed));
+        return cs::glitchPeriod (fx(), (double) d.sampleRate.load (std::memory_order_relaxed),
+                                 (double) d.bpm.load (std::memory_order_relaxed));
     }
     int64_t firstEvent() const { return shownEvent < 0.0 ? 0 : (int64_t) std::floor (shownEvent) - kColumns + 1; }
     int actionAt (int64_t event) const { return event < 0 ? 0 : cs::glitchAction (fx(), event, cs::fxSeed (chain, slot)); }

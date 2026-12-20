@@ -621,6 +621,7 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
 
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
+        if (e.mods.isPopupMenu()) return;   // two right clicks lock and unlock, they cut nothing
         int cell = -1;
         const auto z = hit (e.position, cell);
         const bool all = e.mods.isCommandDown();
@@ -1401,7 +1402,8 @@ struct SequenceView : juce::Component
     void shift (int by)
     {
         const bool slices = shiftBySlice;
-        ctx.edit ([slices, by] (cs::Project& p) { if (slices) pat::shiftSlices (p, by); else pat::shiftGrid (p, by); });
+        const double bpm = ctx.proc.currentBpm();
+        ctx.edit ([=] (cs::Project& p) { if (slices) pat::shiftSlices (p, by); else pat::shiftGrid (p, by, bpm); });
     }
 
     void showShiftMode()

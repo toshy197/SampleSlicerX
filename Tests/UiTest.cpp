@@ -556,6 +556,28 @@ int main (int argc, char** argv)
         click (grid, mid (1));
         CHECK (root.ctx.selectedCell == 1 && root.sequence.bar.isVisible(), "click selects a cell");
 
+        {
+            // 1.13.4: the right button locks; twice, it neither cuts a cell nor adds one
+            const auto at = mid (0, 0.3f);
+            const auto right = ModifierKeys (ModifierKeys::rightButtonModifier);
+            const bool undo = root.ctx.proc.shared.canUndo();
+            grid.mouseDoubleClick (mouse (grid, at, at, right, 2));
+            CHECK (cells.size() == 4 && root.ctx.proc.shared.canUndo() == undo, "a right double-click cuts no cell");
+            // no undo while a mouse button is down: a drag holds on to its cell
+            const auto keys = ModifierKeys::currentModifiers;
+            root.ctx.edit ([] (Project& p) { patterns::deleteCell (p, 3); });
+            ModifierKeys::currentModifiers = ModifierKeys::leftButtonModifier;
+            CHECK (editor->keyPressed (juce::KeyPress ('z', ModifierKeys::commandModifier, 0)) && cells.size() == 3, "Ctrl+Z waits until a drag is over");
+            ModifierKeys::currentModifiers = keys;
+            const auto r = grid.cellBounds (2);
+            const juce::Point<float> gap (r.getRight() + r.getWidth() * 0.5f, r.getCentreY());
+            grid.mouseDoubleClick (mouse (grid, gap, gap, right, 2));
+            CHECK (cells.size() == 3, "a right double-click adds no cell in a gap");
+            editor->keyPressed (juce::KeyPress ('z', ModifierKeys::commandModifier, 0));
+            CHECK (cells.size() == 4, "and then Ctrl+Z works");
+            root.ctx.selectedCell = 1;
+        }
+
         const auto slicesBefore = view.loops[0].starts.size();
         const auto firstSlice = patterns::refOf (view, cells[0]);
         doubleClick (grid, mid (0, 0.3f));                   // 1.2 steps in: the nearest line is step 1
@@ -1291,6 +1313,19 @@ int main (int argc, char** argv)
             CHECK (view.loops[0].starts[5] > was && strip.selected == 5, "drag a marker");
             click (root.undo);
             CHECK (view.loops[0].starts[5] == was, "and undo puts it back");
+
+            // 1.13.4: the marker goes away under the drag (undo, the DAW loading a state)
+            const auto last = juce::Point<float> ((strip.xOf (view.loops[0].starts.back()) + strip.xOf (view.loops[0].end)) * 0.5f, at.y);
+            const auto before = view.loops[0].starts;
+            doubleClick (strip, last);
+            const auto marker = juce::Point<float> (strip.xOf (view.loops[0].starts.back()), at.y);
+            CHECK (view.loops[0].starts.size() == before.size() + 1, "a marker after the last one");
+            strip.mouseDown (mouse (strip, marker, marker));
+            strip.mouseDrag (mouse (strip, marker.translated (4.f, 0.f), marker));
+            click (root.undo);
+            strip.mouseDrag (mouse (strip, marker.translated (8.f, 0.f), marker));
+            strip.mouseUp (mouse (strip, marker.translated (8.f, 0.f), marker));
+            CHECK (view.loops[0].starts == before, "a marker that went away under the drag: the drag ends");
         }
         click (panel.drum);
         CHECK (view.loops[0].drum && panel.drum.isOn(), "Drum switches on at once");

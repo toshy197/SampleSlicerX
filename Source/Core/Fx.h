@@ -66,8 +66,8 @@ int dynamicsStyle (float knob) noexcept;
 int fxSeed (int chain, int slot) noexcept;
 
 // Glitch's schedule: the song timeline cut into events of glitchPeriod samples (a note value with Sync on,
-// 1-16 a second off); event `index` stutters (1), drops (2), reverses (3), shifts an octave (4) or passes (0).
-int glitchPeriod (const FxSlot&, double sampleRate, double bpm) noexcept;
+// 1-16 a second off; a note over 2 s is halved until it fits); event `index` stutters (1), drops (2), reverses (3), shifts an octave (4) or passes (0).
+double glitchPeriod (const FxSlot&, double sampleRate, double bpm) noexcept;
 int glitchAction (const FxSlot&, int64_t index, int64_t seed) noexcept;
 
 // Grains' schedule: one grain in each grainInterval-long slot of the song timeline, placed in its slot by

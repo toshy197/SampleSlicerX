@@ -36,6 +36,8 @@ The processor writes `FxDisplay` once per block; graphs read it on the editor's 
 - No allocation and no locks on the audio thread: rings and IR histories are allocated in `prepare`. Switching an effect must not zero large buffers on the audio thread (use the lazy clear).
 - A mode is clamped to the type's mode count on load and in `process`.
 - Graphs and DSP share the same maths functions; change both or neither.
+- Glitch's and Grains' place in time is computed from the song position for every sample, never counted: the DAW may loop or change the tempo at any moment.
+- A synced time that does not fit the buffer is halved (`fitNote`), never clamped, so it stays on the beat.
 - Glitch and Grains decisions hash the song position and `fxSeed (chain, slot)`, so two slots differ and a drag renders what played.
 - Knob values are 0..1 in the project; `FxInfo` maps them to units. Old projects are moved by `migrateSlot`; the state version goes up when the meaning of a stored value changes.
 - `FxInfo` knob names may be null for unused knobs: never compare them without a check.
@@ -43,7 +45,7 @@ The processor writes `FxDisplay` once per block; graphs read it on the editor's 
 
 ## Tests
 
-- `FxTest` (largest): `testEveryMode`, `testEngine`, `testIdleCost`, `testModeOutOfRange`, `testExtremeHostTempo`, `testRenderFromLap`, Glitch and Grains schedule tests, `testSlotsIndependent`, one test per effect (`testDelay` ... `testDynamics`), `testRestClearsDisplay`, `testConvolveRates` (44.1/48 kHz output pinned), `testSwitchIsCheap`, `testFreeKnobLabels`, `testTypedValues` (every numeric knob reads its own text back).
+- `FxTest` (largest): `testEveryMode`, `testEngine`, `testIdleCost`, `testModeOutOfRange`, `testExtremeHostTempo`, `testRenderFromLap`, Glitch and Grains schedule tests, `testGlitchLevel` and `testSyncedNotes` (1.13.4), `testSlotsIndependent`, one test per effect (`testDelay` ... `testDynamics`), `testRestClearsDisplay`, `testConvolveRates` (44.1/48 kHz output pinned), `testSwitchIsCheap`, `testFreeKnobLabels`, `testTypedValues` (every numeric knob reads its own text back).
 - `ProjectTest`: `testTwelveKnobs`, `testGlitchMigration`, `testGrainsMigration`, `testMigration`.
 - `ProcessorTest`: `testEffectsThroughProcessor`.
 - `UiTest`: `13a_effects_picker`, `13_effects_master`, `14_effects_bus1`, the per-theme card sheets `13b_effect_cards_*`.
@@ -55,6 +57,9 @@ The processor writes `FxDisplay` once per block; graphs read it on the editor's 
 
 ## Past bugs
 
+- Fixed in 1.13.4 (review of 2026-12-20): Glitch played up to 562 times too loud when the DAW looped or slowed down inside
+  an event (it counted on past the event's end); it drifted off the beat (events of whole samples); Glitch's and
+  Delay's long synced notes were cut off the beat.
 - 1.4.0 crashed in FL Studio on the Convolve reverb and on comparing a null knob name; the six tests and pluginval did not catch it.
 - A loaded mode beyond the type's count indexed past the end (review 1.1): fixed in 1.5.
 - Glitch and Grains in two slots made the same choices (review 3.3): fixed with `fxSeed`.

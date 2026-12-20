@@ -48,5 +48,7 @@ The editor's 30 Hz timer reads the processor's atomics (playhead, sounding slice
 
 ## Past bugs
 
+- Ctrl+Z during a drag could crash, because the drag held on to a marker that undo took away: fixed in 1.13.4. The undo keys
+  wait while a mouse button is down, and `WaveStrip::dragLost` ends a marker drag when the loop changed under it.
 - Popup menus used JUCE's grey-blue in every theme until 1.4.1.
 - The rule "the DAW took over, Play goes off" lived in the editor timer, so it failed with the window closed (review 4.1): moved to the processor in 1.5.

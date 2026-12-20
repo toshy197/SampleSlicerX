@@ -484,6 +484,8 @@ bool ChopShopEditor::keyPressed (const juce::KeyPress& k)
     const bool redo = k == juce::KeyPress ('y', ctrl, 0) || k == juce::KeyPress ('z', juce::ModifierKeys (ctrl | shift), 0);
     if (undo || redo)
     {
+        // not in the middle of a drag: it holds on to a cell or a marker that undo may take away
+        if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return true;
         auto& shared = root->ctx.proc.shared;
         if (undo && shared.canUndo()) shared.undo();
         if (redo && shared.canRedo()) shared.redo();

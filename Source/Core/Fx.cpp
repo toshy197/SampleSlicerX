@@ -15,6 +15,12 @@ constexpr double kDivisionBeats[] { 0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.375, 0.
                                     1.0, 1.5, 2.0, 4.0 };
 
 double divisionBeats (float v) noexcept { return kDivisionBeats[juce::jlimit (0, 11, juce::roundToInt (v * 11.f))]; }
+// A synced length that does not fit the buffer is halved until it does, so it stays on the beat.
+double fitNote (double samples, double most) noexcept
+{
+    while (samples > most) samples *= 0.5;
+    return samples;
+}
 float lin (float v, float lo, float hi) noexcept { return lo + (hi - lo) * v; }
 float expo (float v, float lo, float hi) noexcept { return lo * std::pow (hi / lo, v); }
 float dbGain (float db) noexcept { return std::pow (10.f, db / 20.f); }
@@ -394,13 +400,14 @@ void ImpulseResponses::prepare (double hostRate)
 //==============================================================================
 int fxSeed (int chain, int slot) noexcept { return chain * kFxSlots + slot; }
 
-int glitchPeriod (const FxSlot& s, double sr, double bpm) noexcept
+double glitchPeriod (const FxSlot& s, double sr, double bpm) noexcept
 {
     const bool sync = s.p[glitchp::sync] >= 0.5f;
     // free: 1..16 events a second; sync: a note value
     const double seconds = sync ? divisionBeats (s.p[glitchp::rate]) * 60.0 / juce::jlimit (20.0, 400.0, bpm)
                                 : 1.0 / expo (s.p[glitchp::rate], 1.f, 16.f);
-    return juce::jlimit (64, (int) (kBufferSeconds * sr) / 3, (int) std::lround (seconds * sr));
+    // a reversed event reads back twice its length
+    return juce::jmax (64.0, fitNote (seconds * sr, kBufferSeconds * 0.5 * sr));
 }
 
 int glitchAction (const FxSlot& s, int64_t index, int64_t seed) noexcept
@@ -487,7 +494,7 @@ struct FxProcessor::State
 
     // glitch
     int64_t segment = -1;
-    int action = 0, segLength = 1, segPos = 0;
+    int action = 0;
     double readPos = 0.0, readRate = 1.0;
     float blend = 0.f;
 
@@ -532,7 +539,6 @@ struct FxProcessor::State
         filterHz = -1.f;
         segment = -1;
         action = 0;
-        segPos = 0;
         blend = 0.f;
         for (auto& g : grains) g.on = false;
         spawnSlot = spawnAt = -1;
@@ -583,9 +589,9 @@ struct FxProcessor::State
     void delay (const FxSlot& s, float* l, float* r, int n, const FxContext& ctx)
     {
         const bool tape = mode == 1, pingPong = mode == 2, ambient = mode == 3;
-        const double time = s.p[delayp::sync] >= 0.5f ? divisionBeats (s.p[delayp::time]) * 60.0 / ctx.bpm * sr
+        const double time = s.p[delayp::sync] >= 0.5f ? divisionBeats (s.p[delayp::time]) * 60.0 / juce::jmax (1.0, ctx.bpm) * sr
                                                       : expo (s.p[delayp::time], 10.f, 2000.f) * 0.001 * sr;
-        const double target = juce::jlimit (16.0, (double) ring.size - 64.0, time);
+        const double target = juce::jmax (16.0, fitNote (time, kBufferSeconds * sr));
         if (delaySamples < 0.0) delaySamples = target;
         const float glide = smoothCoef (tape ? 0.15 : 0.03, sr);
         const float fb = lin (s.p[1], 0.f, 0.95f);
@@ -997,7 +1003,8 @@ struct FxProcessor::State
     //==========================================================================
     void glitch (const FxSlot& s, float* l, float* r, int n, const FxContext& ctx)
     {
-        const int period = glitchPeriod (s, sr, ctx.bpm);
+        const double period = glitchPeriod (s, sr, ctx.bpm);
+        const int segLength = (int) std::ceil (period);
         const float mix = s.p[kMixParam];
         const float fade = smoothCoef (0.001, sr);
 
@@ -1007,16 +1014,16 @@ struct FxProcessor::State
             ring.push (inL, inR);
 
             const int64_t at = ctx.position + i;
-            const int64_t index = at / period;
+            // Both come from the position, never counted on: the DAW may loop or change the tempo inside an event.
+            const auto index = (int64_t) std::floor ((double) at / period);
+            const int segPos = juce::jlimit (0, segLength - 1, (int) (at - (int64_t) std::ceil ((double) index * period)));
             if (index != segment)
             {
                 segment = index;
-                segLength = period;
-                segPos = (int) (at % period);
                 action = glitchAction (s, index, seed);
                 const int divisions = 2 << (int) (hashUnit (index, seed, 0, 22) * 3.f);   // 2, 4, 8
                 readRate = action == 4 ? (hashUnit (index, seed, 0, 23) < 0.5f ? 2.0 : 0.5) : 1.0;
-                readPos = action == 1 ? (double) (period / divisions) : 0.0;
+                readPos = action == 1 ? std::floor (period / divisions) : 0.0;
             }
 
             float wl = inL, wr = inR;
@@ -1059,7 +1066,6 @@ struct FxProcessor::State
             blend += fade * ((action != 0 ? 1.f : 0.f) - blend);
             l[i] = inL + mix * (action != 0 ? (wl - inL) * juce::jmax (blend, 0.f) : 0.f);
             r[i] = inR + mix * (action != 0 ? (wr - inR) * juce::jmax (blend, 0.f) : 0.f);
-            ++segPos;
         }
     }
 
@@ -1175,7 +1181,7 @@ void FxProcessor::prepare (double sr, const ImpulseResponses& irs, int seed)
     s.seed = seed;
     shaperPreset (0);                 // build the static tables now, not on the audio thread
     fxModeCount (FxType::None);
-    s.ring.prepare ((int) (kBufferSeconds * sr));
+    s.ring.prepare ((int) ((kBufferSeconds + 0.02) * sr));   // and room for the Delay's wobble
     s.shifter.prepare (sr);
     s.fdn.prepare (sr);
     for (auto& f : s.fdl)

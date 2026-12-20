@@ -569,6 +569,92 @@ static void testGlitchSync()
            "glitch: Sync off, rate in events a second");
 }
 
+// 1.13.4: the place inside an event comes from the song position, so a DAW that loops inside an event, or
+// slows down, never makes it louder than what goes in.
+static void testGlitchLevel()
+{
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    const auto tone = [] (Buffer& b, int from)
+    {
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                b.setSample (c, i, 0.5f * (float) std::sin (kTwoPi * 110.0 * (from + i) / kTestSr));
+    };
+    for (int action = glitchp::stutter; action <= glitchp::octave; ++action)
+        for (const bool looping : { true, false })
+        {
+            FxProcessor fx;
+            fx.prepare (kTestSr, irs, 5);
+            auto slot = defaultSlot (FxType::Glitch);
+            for (int k = glitchp::stutter; k <= glitchp::octave; ++k) slot.p[k] = k == action ? 1.f : 0.f;
+            slot.p[glitchp::mix] = 1.f;
+            slot.p[glitchp::rate] = 10.f / 11.f;                    // 1/2
+            float peak = 0.f;
+            int64_t at = 0;
+            const int beat = (int) (kTestSr * 0.5), block = 490;
+            for (int k = 0; k < 900; ++k)
+            {
+                Buffer b (2, block);
+                tone (b, k * block);
+                FxContext ctx;
+                ctx.bpm = looping ? 120.0 : 120.0 - 20.0 * k / 900.0;
+                ctx.position = at;
+                fx.process (slot, b.getWritePointer (0), b.getWritePointer (1), block, ctx);
+                peak = juce::jmax (peak, b.getMagnitude (0, block));
+                at += block;
+                if (looping && at + block > beat) at = 0;           // the DAW loops one beat, half an event
+            }
+            CHECK (peak > 0.1f && peak < 0.51f, looping ? "glitch: a loop inside an event is no louder than the input"
+                                                        : "glitch: slowing down is no louder than the input");
+        }
+}
+
+// 1.13.4: synced notes stay on the beat: exactly the note, or half of it as often as the buffer needs.
+static void testSyncedNotes()
+{
+    static constexpr double kBeats[] { 0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.375, 0.5, 2.0 / 3.0, 0.75, 1.0, 1.5, 2.0, 4.0 };
+    auto slot = defaultSlot (FxType::Glitch);
+    bool onBeat = true;
+    for (const double sr : { 44100.0, 48000.0, 96000.0 })
+        for (const double bpm : { 20.0, 60.0, 97.0, 120.0, 174.0, 400.0 })
+            for (int note = 0; note < 12; ++note)
+            {
+                slot.p[glitchp::rate] = (float) note / 11.f;
+                const double whole = kBeats[note] * 60.0 / bpm * sr, times = whole / glitchPeriod (slot, sr, bpm);
+                onBeat = onBeat && std::abs (std::log2 (times) - std::round (std::log2 (times))) < 1.0e-9;
+            }
+    CHECK (onBeat, "glitch: every synced note is on the beat at every tempo");
+    slot.p[glitchp::rate] = 1.f;
+    CHECK (std::abs (glitchPeriod (slot, kTestSr, 120.0) - 2.0 * kTestSr) < 1.0e-6, "glitch: 1 Bar at 120 BPM is a bar");
+
+    ImpulseResponses irs;
+    irs.prepare (kTestSr);
+    for (const auto& [bpm, seconds] : { std::pair (120.0, 2.0), std::pair (60.0, 4.0), std::pair (50.0, 2.4) })
+    {
+        FxProcessor fx;
+        fx.prepare (kTestSr, irs);
+        auto echo = defaultSlot (FxType::Delay, 0);
+        echo.p[delayp::sync] = echo.p[delayp::time] = echo.p[kMixParam] = 1.f;   // 1 Bar
+        echo.p[delayp::feedback] = echo.p[delayp::flutter] = 0.f;
+        Buffer b (2, (int) (5 * kTestSr));
+        b.clear();
+        b.setSample (0, 0, 1.f);
+        b.setSample (1, 0, 1.f);
+        for (int pos = 0; pos < b.getNumSamples(); pos += 512)
+        {
+            FxContext ctx;
+            ctx.bpm = bpm;
+            ctx.position = pos;
+            fx.process (echo, b.getWritePointer (0, pos), b.getWritePointer (1, pos), juce::jmin (512, b.getNumSamples() - pos), ctx);
+        }
+        int peak = 0;
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            if (std::abs (b.getSample (0, i)) > std::abs (b.getSample (0, peak))) peak = i;
+        CHECK (b.getMagnitude (0, b.getNumSamples()) > 0.1f && std::abs (peak - seconds * kTestSr) <= 1.0, "delay: 1 Bar lands on the beat");
+    }
+}
+
 // The schedule the editor draws is the one the audio plays: an event without an action passes the input.
 static void testGlitchSchedule()
 {
@@ -582,26 +668,34 @@ static void testGlitchSchedule()
     slot.p[glitchp::reverse] = 0.2f;
     slot.p[glitchp::octave] = 0.1f;
     slot.p[glitchp::mix] = 1.f;
-    const int period = glitchPeriod (slot, kTestSr, 120.0);
-    const int events = 64, total = period * events;
+    // 97 BPM: an event is no whole number of samples; a long way into the song it is still on the beat (1.13.4)
+    const double period = glitchPeriod (slot, kTestSr, 97.0);
+    const int events = 64, first = 20000, total = (int) (period * events);
+    const auto startOf = [&] (int e) { return (int) ((int64_t) std::ceil ((first + e) * period) - (int64_t) std::ceil (first * period)); };
     Buffer in (2, total);
     juce::Random rng (3);
     for (int c = 0; c < 2; ++c)
         for (int i = 0; i < total; ++i)
             in.setSample (c, i, 0.3f * (rng.nextFloat() * 2.f - 1.f));
     auto out = in;
-    runSlot (fx, slot, out);
+    for (int pos = 0; pos < total; pos += 512)
+    {
+        FxContext ctx;
+        ctx.bpm = 97.0;
+        ctx.position = (int64_t) std::ceil (first * period) + pos;
+        fx.process (slot, out.getWritePointer (0, pos), out.getWritePointer (1, pos), juce::jmin (512, total - pos), ctx);
+    }
     int right = 0, quiet = 0, busy = 0;
-    for (int e = 1; e < events; ++e)
+    for (int e = 1; e < events - 1; ++e)
     {
         float worst = 0.f;
-        for (int i = e * period; i < (e + 1) * period; ++i)
+        for (int i = startOf (e); i < startOf (e + 1); ++i)
             worst = juce::jmax (worst, std::abs (out.getSample (0, i) - in.getSample (0, i)));
-        const int action = glitchAction (slot, e, 5);
+        const int action = glitchAction (slot, first + e, 5);
         (action == 0 ? quiet : busy)++;
         if ((action == 0) == (worst == 0.f)) ++right;
     }
-    CHECK (period > 64 && quiet > 4 && busy > 4 && right == events - 1, "glitch: the shared schedule is what plays");
+    CHECK (period > 64 && quiet > 4 && busy > 4 && right == events - 2, "glitch: the shared schedule is what plays");
 }
 
 // The display carries the song position, the tempo and the rate the editor draws Glitch and Grains from.
@@ -777,11 +871,13 @@ static std::pair<double, double> fingerprint (const FxSlot& slot)
 
 // 1.10 turns Glitch's and Grains' Free / Sync modes into a Sync button and adds Grains' Duck and Time:
 // a slot from 1.9 plays what it played. The numbers were taken from the 1.9 code (commit 8c482b1).
+// "glitch Free" is from 1.13.4: an event is no longer rounded to whole samples, which drifted off the beat.
+// With the rounding put back it gave the 1.9 numbers (12133.4321, -1495.43565).
 static void testSameSoundAs19()
 {
     struct Case { const char* name; const char* values; double energy, shape; };
     const Case cases[] {
-        { "glitch Free", "6,0,1,0.4,0.2,0.2,0.1,0.45,0,0,1,0,0,0,0", 12133.4321, -1495.43565 },
+        { "glitch Free", "6,0,1,0.4,0.2,0.2,0.1,0.45,0,0,1,0,0,0,0", 12132.1732, -3633.92552 },   // 1.13.4, see above
         { "glitch Sync", "6,1,1,0.4,0.2,0.2,0.1,0.45,0,0,1,0,0,0,0", 11814.8613, -200.507652 },
         { "grains Free", "7,0,1,0.3,0.4,0.35,0.3,0.5,0.4,0.3,0.8,0,0,0,0", 3869.5873, 6402.44144 },
         { "grains Sync", "7,1,1,0.3,0.4,0.35,0.3,0.5,0.4,0.3,0.8,0,0,0,0", 1523.15129, 4512.83516 },
@@ -1679,6 +1775,8 @@ int main()
     testGrainsFollowPosition();
     testSameSoundAs19();
     testGlitchSync();
+    testGlitchLevel();
+    testSyncedNotes();
     testGlitchSchedule();
     testDisplayPosition();
     testGrainsParams();

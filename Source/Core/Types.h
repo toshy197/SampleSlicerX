@@ -98,6 +98,7 @@ struct Cell
                                   // the loop, across slice boundaries; kept inside the loop's audio.
     int pid = -1;                // index into Pattern::pids; -1 = empty (a locked gap)
     bool locked = false;
+    bool wrapped = false;         // Shift Grid cut this part off the cell that runs past the end; the next shift joins them
     float gate = 1.0f;            // 0..1 of the cell that sounds
     int repeats = 1;              // 1..8
     float fadeIn = 0.0f, fadeOut = 0.0f;   // fraction of a hit

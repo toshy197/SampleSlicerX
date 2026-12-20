@@ -238,6 +238,137 @@ static void testPresetLibrary()
     CHECK (p.division == 12, "1/20 is not");
 }
 
+// 1.13.4: shifting the grid step by step is one shift by all the steps, and shifting back gives the same cells.
+static void testShiftGrid()
+{
+    SharedProject sp;
+    load (sp, 0);
+    juce::Random rng (9);
+    const auto& p = sp.project.pattern;
+    auto shift = [&] (int by) { sp.edit ([by] (Project& pr) { pat::shiftGrid (pr, by, 120.0); }); };
+    auto same = [] (const std::vector<Cell>& a, const std::vector<Cell>& b)
+    {
+        bool equal = a.size() == b.size();
+        for (size_t i = 0; equal && i < a.size(); ++i)
+            equal = a[i].start == b[i].start && a[i].length == b[i].length && std::abs (a[i].skip - b[i].skip) < 1.0e-5f
+                    && a[i].repeats == b[i].repeats && a[i].offset == b[i].offset && a[i].fadeOut == b[i].fadeOut && a[i].locked == b[i].locked;
+        return equal;
+    };
+    auto slicesOf = [&]
+    {
+        std::vector<SliceRef> refs;
+        for (auto& c : p.cells) refs.push_back (pat::refOf (sp.project, c));
+        return refs;
+    };
+    sp.edit ([&] (Project& pr)
+    {
+        pr.pattern.bars = 1;
+        pat::applyPreset (pr, 0, rng);
+        auto& c = pr.pattern.cells;
+        c[0].repeats = 3;
+        c[1].offset = 0.25f;
+        c[2].fadeOut = 0.5f;
+        c[3].locked = true;
+    });
+    const auto start = p.cells;
+    const auto startRefs = slicesOf();
+
+    shift (2);
+    const double played = pat::beatsPlayed (p, sp.project.loops[0], 2.0, p.cells[0].pitch, 120.0);
+    CHECK (p.cells.size() == 5 && p.cells[0].start == 0 && p.cells[0].length == 2 && played > 0.0
+               && std::abs (p.cells[0].skip - played) < 1.0e-5, "shift: the part at the top plays on, it does not start again");
+    shift (-2);
+
+    bool stepwise = same (p.cells, start);
+    for (int n = 1; n <= 16; ++n)
+    {
+        shift (n);
+        const auto once = p.cells;
+        shift (-n);
+        stepwise = stepwise && same (p.cells, start) && slicesOf() == startRefs;
+        for (int k = 0; k < n; ++k) shift (1);
+        stepwise = stepwise && same (p.cells, once) && wellFormed (sp.project);
+        for (int k = 0; k < n; ++k) shift (-1);
+        stepwise = stepwise && same (p.cells, start) && slicesOf() == startRefs;
+    }
+    CHECK (stepwise, "shift: n clicks are one shift by n, and back gives the same cells");
+
+    shift (2);
+    SharedProject loaded;
+    loaded.fromValueTree (sp.toValueTree());
+    CHECK (loaded.project.pattern.cells.size() == 5 && loaded.project.pattern.cells[0].wrapped, "shift: a saved project knows the cut cell");
+
+    // a part the player changed is a cell of its own
+    sp.edit ([] (Project& pr) { pr.pattern.cells[0].pitch = 5; });
+    shift (-2);
+    CHECK (p.cells.size() == 5 && p.cells.back().pitch == 5 && p.cells.back().start == 14, "shift: a changed part stays apart");
+}
+
+// 1.13.4: a preset's rhythm survives a coarse grid, and locked cells survive a change of grid.
+static void testPresetsAndGrids()
+{
+    SharedProject sp;
+    load (sp, 0);
+    juce::Random rng (17);
+    const auto& p = sp.project.pattern;
+    bool right = true;
+    for (int preset = 0; preset < pat::kPresets; ++preset)
+        for (const int grid : { 4, 8, 12, 16, 24, 32 })
+        {
+            sp.edit ([&] (Project& pr)
+            {
+                pr.pattern.bars = 2;
+                pr.pattern.cells.clear();
+                pat::changeDivision (pr, grid);
+                pat::applyPreset (pr, preset, rng);
+            });
+            Pattern own;                                   // the preset on the grid it is written on
+            own.bars = 2;
+            own.division = pat::presetDivision (preset);
+            const auto hits = pat::presetCells (preset, own);
+            bool same = hits.size() == p.cells.size();
+            for (size_t i = 0; same && i < hits.size(); ++i)
+                same = p.cells[i].start * own.division == hits[i].start * p.division && p.cells[i].length * own.division == hits[i].length * p.division;
+            right = right && same;
+        }
+    CHECK (right, "every preset keeps its rhythm from every grid");
+
+    sp.edit ([&] (Project& pr) { pr.pattern.cells.clear(); pat::changeDivision (pr, 4); pat::applyPreset (pr, 0, rng); });
+    CHECK (p.division == 4 && p.cells.size() == 8, "a coarse grid stays when the preset lands on it");
+
+    auto lockTwo = [&] (int grid, int aStart, int aLength, int bStart, int bLength)
+    {
+        sp.edit ([&] (Project& pr)
+        {
+            auto& q = pr.pattern;
+            q.bars = 1;
+            q.cells.clear();
+            pat::changeDivision (pr, grid);
+            for (const auto& [at, length] : { std::pair (aStart, aLength), std::pair (bStart, bLength) })
+            {
+                Cell c;
+                c.start = at;
+                c.length = length;
+                c.locked = true;
+                c.pid = (int) q.pids.size();
+                q.pids.push_back ({ 0, 1 });
+                q.cells.push_back (c);
+            }
+            pat::sanitize (q);
+            pat::applyPreset (pr, pat::rhythmsOf (pat::Feel::triplet).front(), rng);
+        });
+        // where the two are now, in beats of the bar
+        int found = 0;
+        for (auto& c : p.cells)
+            if (c.locked && ((c.start * grid == aStart * p.division && c.length * grid == aLength * p.division)
+                             || (c.start * grid == bStart * p.division && c.length * grid == bLength * p.division)))
+                ++found;
+        return found;
+    };
+    CHECK (lockTwo (32, 4, 1, 8, 4) == 2 && p.division == 32 && wellFormed (sp.project), "a triplet preset leaves locked 1/32 cells where they are");
+    CHECK (lockTwo (16, 2, 2, 8, 4) == 2 && pat::isTripletGrid (p.division), "the grid still changes when the locked cells land on the new one");
+}
+
 static void testCellOps()
 {
     SharedProject sp;
@@ -349,6 +480,23 @@ static void testCellOps()
     sp.edit ([&] (Project& pr) { pr.pattern.cells.clear(); pat::changeDivision (pr, 16); pat::applyPreset (pr, 0, rng); pat::setBars (pr, 8); });
     CHECK (pat::speedBlock (p, false) == pat::SpeedBlock::tooLong, "half speed is refused past 8 bars");
 
+    // 1.13.4: 3, 5 and 7 bars do not halve into whole bars: they play twice, and nothing is dropped
+    for (const int bars : { 3, 5, 7 })
+    {
+        reset();
+        sp.edit ([&] (Project& pr) { pat::setBars (pr, bars); });
+        const auto slow = p.cells;
+        sp.edit ([] (Project& pr) { pat::changeSpeed (pr, true); });
+        bool kept = p.bars == bars && p.cells.size() == slow.size() * 2 && wellFormed (sp.project);
+        for (size_t i = 0; kept && i < p.cells.size(); ++i)
+        {
+            const auto& was = slow[i % slow.size()];
+            kept = p.cells[i].start == was.start / 2 + (i < slow.size() ? 0 : p.totalSteps() / 2) && p.cells[i].length == was.length / 2
+                   && p.cells[i].pid == was.pid;
+        }
+        CHECK (kept, "double speed with an odd number of bars keeps every cell");
+    }
+
     reset();
     sp.edit ([] (Project& pr) { pat::setBars (pr, 2); });
     CHECK (p.cells.size() == 8 && p.totalSteps() == 32 && p.cells[4].pid == p.cells[0].pid, "two bars tiles");
@@ -356,7 +504,7 @@ static void testCellOps()
     CHECK (p.cells.size() == 4, "one bar clips");
     sp.edit ([] (Project& pr) { pat::changeDivision (pr, 32); });
     CHECK (p.totalSteps() == 32 && p.cells[1].start == 8 && p.cells[1].length == 8, "division 1/32 keeps time");
-    sp.edit ([] (Project& pr) { pat::changeDivision (pr, 16); pat::shiftGrid (pr, 2); });
+    sp.edit ([] (Project& pr) { pat::changeDivision (pr, 16); pat::shiftGrid (pr, 2, 120.0); });
     CHECK (p.cells.size() == 5 && p.cells[0].start == 0 && p.cells[0].length == 2 && wellFormed (sp.project), "shift wraps");
     sp.edit ([] (Project& pr) { pat::setTimeSignature (pr, 3, 4); });
     CHECK (p.totalSteps() == 12 && wellFormed (sp.project), "3/4");
@@ -906,6 +1054,8 @@ int main()
     testSliceStructure();
     testPresetLibrary();
     testCellOps();
+    testShiftGrid();
+    testPresetsAndGrids();
     testCutCell();
     testMarkersAndUndo();
     testMoveMarker();

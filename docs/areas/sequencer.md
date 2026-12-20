@@ -15,7 +15,7 @@ scale panel. Guide drums from the top bar play under the pattern.
 | File | Symbols |
 |---|---|
 | `Core/Types.h` | `Cell` (start, length, skip, slide, pid, locked, gate, repeats, fades and curves, gain, pitch, bus1/2), `Pattern` (bars, time signature, division, swing, cells sorted and never overlapping, `pids`), `SliceRef`, `Macros`, `Guide` |
-| `Core/Patterns.h/.cpp` | Presets (`kPresets = 71`, `presetCells`, `applyPreset`, `presetName`), randomize / clear (`randomizeAll`, `randomizeSlices`, `randomizeFades`...), cell edits (`addCell`, `cutCell`, `deleteCell`, `resizeCell`, `moveCell` (swap onto a cell), `placeCell` (move or copy to a start step, 1.13.3), `copyOnto` (Ctrl-drop onto a cell), `swapCells`, `shuffleCell`, `copyToNext`, `toggleLock`, `slideRange`), grid (`setBars`, `changeSpeed`, `speedBlock`, `changeDivision`, `setTimeSignature`, `shiftGrid`, `shiftSlices`), scales (`scaleMask`, `pickPitch`), `sanitize`, `repairRefs` |
+| `Core/Patterns.h/.cpp` | Presets (`kPresets = 71`, `presetCells`, `applyPreset`, `presetName`), randomize / clear (`randomizeAll`, `randomizeSlices`, `randomizeFades`...), cell edits (`addCell`, `cutCell`, `deleteCell`, `resizeCell`, `moveCell` (swap onto a cell), `placeCell` (move or copy to a start step, 1.13.3), `copyOnto` (Ctrl-drop onto a cell), `swapCells`, `shuffleCell`, `copyToNext`, `toggleLock`, `slideRange`), grid (`setBars`, `changeSpeed`, `speedBlock`, `changeDivision`, `setTimeSignature`, `shiftGrid` (joins the cell the last shift cut, `Cell::wrapped`), `shiftSlices`), scales (`scaleMask`, `pickPitch`), `sanitize`, `repairRefs` |
 | `Core/Player.h/.cpp` | `scheduleSequencer` (cells to events for one block; chance, nudge, rnd pitch hashed by lap and step), `swapped` (Nudge), `swung`, `tightFades` / `cellFadeFor` (Tight), `start` (a voice from an event), `release`, `render`, `scheduleGuide` / `renderGuide`; 28 voices (`kVoices`), each holding the audio it plays (`Voice::hold`) |
 | `Core/Guide.h/.cpp` | The guide grooves (`guideHit`, `synthDrum`, `guideAt` menu order); `GuideType` values are saved: append only |
 | `UI/SequenceView.h` | `CellGrid` (drawing, `Zone` hit areas: body, edges, fades, curves, gate, slide; mouse; body drag by whole steps with `dropStart` / `dropCopy` and its outline; Delete; double-click cut; drop a slice), `CellBar` (the selected cell's settings), `RndClearPanel`, `PresetPanel`, `SequenceView` (the panel, zoom, grid settings row) |
@@ -41,7 +41,7 @@ A cut makes two cells; the second has `skip` set so it plays on from the cut, an
 ## Tests
 
 - `PlayerTest`: `testSequencer`, `testBlockSizeIndependence`, `testCellFeatures`, `testOffsets`, `testCutParts`, `testSlideAndDrum`, `testMacros`, `testBusesAndMix`, `testGuide`, `testRenderAndSafety`, and the replaced-audio fade tests (1.12).
-- `ProjectTest`: `testRandomise`, `testSliceStructure`, `testPresetLibrary`, `testCellOps` (since 1.13.3 also `placeCell` and `copyOnto`), `testCutCell`.
+- `ProjectTest`: `testRandomise`, `testSliceStructure`, `testPresetLibrary`, `testCellOps` (since 1.13.3 also `placeCell` and `copyOnto`), `testShiftGrid` and `testPresetsAndGrids` (1.13.4), `testCutCell`.
 - `FxTest`: `testCutIsSeamless`, `testCellPitchIsHeard`.
 - `UiTest`: presets (`04_presets`), cut (`04b_cut`), zoom, slide (`04d_slide`), Rnd / Clear (`05_rnd_clear`), shift (`05a_shift_slice`), macros and scales (`06_*`), guide (`07_guide`), sequence with three loops (`08_sequence_three_loops`).
 
@@ -52,6 +52,9 @@ A cut makes two cells; the second has `skip` set so it plays on from the cut, an
 
 ## Past bugs
 
+- Fixed in 1.13.4 (review of 2026-12-20): ÷2 dropped music with 3, 5 or 7 bars; repeated Shift Grid broke cells into
+  pieces that all started again; presets were mangled on 1/8 and 1/4 grids; a triplet preset lost or moved locked cells;
+  a right double-click cut a cell or added one.
 - (1.13.3, not a bug) A cell could not move by one step: a drop inside its own place did nothing and a drop in a gap put
   its start under the pointer. The body now follows the pointer by whole steps (`placeCell`).
 - (1.13, not a bug) The `<>` slide tab sat on the cell's top edge over the waveform; it now stands in the bar.beat row above the cell (`CellGrid::slideTab`, `kTop`). Above the cell, `hit` gives the tab priority over a fade handle.
