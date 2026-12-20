@@ -8,6 +8,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 option(CHOPSHOP_BUILD_PLUGIN "Build the VST3 / Standalone targets" ON)
 option(CHOPSHOP_BUILD_TESTS  "Build the headless tests" ON)
+option(CHOPSHOP_BUILD_TOOLS  "Build the offline SampleSlicerX helper for MCP" OFF)
 set(JUCE_DIR "" CACHE PATH "Existing JUCE 8 checkout. Empty = fetch from GitHub.")
 
 if(JUCE_DIR)
@@ -47,6 +48,13 @@ target_link_libraries(ChopShopCore INTERFACE
     juce::juce_audio_basics juce::juce_audio_formats juce::juce_core
     juce::juce_data_structures juce::juce_dsp)
 
+if(CHOPSHOP_BUILD_TOOLS)
+    juce_add_console_app(SampleSlicerXTool PRODUCT_NAME "SampleSlicerXTool")
+    target_sources(SampleSlicerXTool PRIVATE Tools/SlicerTool.cpp)
+    target_link_libraries(SampleSlicerXTool PRIVATE ChopShopCore
+        juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+endif()
+
 # ---- interface fonts: Inter, Pixelify Sans and Departure Mono (SIL Open Font License, Resources/fonts/OFL*.txt), built into the binary
 juce_add_binary_data(ChopShopFonts
     HEADER_NAME ChopShopFonts.h
@@ -72,6 +80,13 @@ juce_add_binary_data(ChopShopIcons
 # ---- tests -----------------------------------------------------------------------------------
 if(CHOPSHOP_BUILD_TESTS)
     enable_testing()
+    if(CHOPSHOP_BUILD_TOOLS)
+        find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME SampleSlicerXMcpTest COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Tests/McpTest.py" $<TARGET_FILE:SampleSlicerXTool>)
+        set_tests_properties(SampleSlicerXMcpTest PROPERTIES TIMEOUT 120)
+    endif()
+
     function(chopshop_add_test name source)
         juce_add_console_app(${name} PRODUCT_NAME "${name}")
         target_sources(${name} PRIVATE ${source})

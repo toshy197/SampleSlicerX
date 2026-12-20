@@ -8,6 +8,8 @@ void Engine::prepare (double sampleRate)
     sr = sampleRate;
     player.prepare (sr);
     rack.prepare (sr);
+    for (auto& gain : returns) gain.reset (sr, 0.005);
+    firstBlock = true;
     scratch.setSize (8, kChunk);
     duck.assign ((size_t) kChunk, 1.f);
     chunkMidi.ensureSize (65536);   // dense MIDI (CC streams) in a big host block, without growing here
@@ -18,6 +20,7 @@ void Engine::reset()
 {
     player.reset();
     rack.reset();
+    firstBlock = true;
     freePosition = 0;
 }
 
@@ -28,6 +31,16 @@ void Engine::process (const Project& pr, const Macros& m, const Transport& t, co
     // the player expects them. The effects hold their rates to 20..400 BPM themselves.
     const double bpm = t.bpm > 1.0 ? t.bpm : 120.0;
     const double pps = bpm / 60.0 / sr;
+
+    // Initialise immediately, including offline bounces. Smooth subsequent automation
+    // once per sample, using one gain for both channels across chunk boundaries.
+    if (numSamples <= 0) return;
+    for (size_t i = 0; i < returns.size(); ++i)
+    {
+        if (firstBlock) returns[i].setCurrentAndTargetValue (m.busReturn[i]);
+        else            returns[i].setTargetValue (m.busReturn[i]);
+    }
+    firstBlock = false;
 
     for (int pos = 0; pos < numSamples; pos += kChunk)
     {
@@ -68,9 +81,25 @@ void Engine::process (const Project& pr, const Macros& m, const Transport& t, co
             float* l = ch[2 + 2 * bus];
             float* r = ch[3 + 2 * bus];
             ctx.hits = &player.hits (bus);
-            if (rack.process (bus, pr.chains[(size_t) bus], l, r, n, ctx))
+            auto& gain = returns[(size_t) bus];
+            const auto& chain = pr.chains[(size_t) bus];
+            if (! rack.process (bus, chain, l, r, n, ctx))
             {
-                const float level = pr.chains[(size_t) bus].level;
+                gain.skip (n);
+                continue;
+            }
+            if (gain.isSmoothing())
+            {
+                for (int i = 0; i < n; ++i)
+                {
+                    const float level = chain.level * gain.getNextValue();
+                    ch[0][i] += l[i] * level;
+                    ch[1][i] += r[i] * level;
+                }
+            }
+            else
+            {
+                const float level = chain.level * gain.getCurrentValue();
                 juce::FloatVectorOperations::addWithMultiply (ch[0], l, level, n);
                 juce::FloatVectorOperations::addWithMultiply (ch[1], r, level, n);
             }

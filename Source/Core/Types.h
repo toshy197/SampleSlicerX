@@ -184,6 +184,7 @@ struct Macros
     int notes = 0xfff;            // the Custom scale: one bit per semitone
     bool sequence = true;         // false (MIDI only): the step sequence stays silent, MIDI still plays
     float outGainDb = 0.0f;
+    std::array<float, 2> busReturn { 1.f, 1.f };  // host trim, independent of the saved chain levels
 };
 
 struct Transport

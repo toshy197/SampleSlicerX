@@ -27,6 +27,8 @@ public:
 private:
     double sr = 44100.0;
     FxRack rack;
+    std::array<juce::SmoothedValue<float>, 2> returns;
+    bool firstBlock = true;
     juce::AudioBuffer<float> scratch;   // dry, send 1, send 2, guide: 8 channels
     std::vector<float> duck;
     juce::MidiBuffer chunkMidi;

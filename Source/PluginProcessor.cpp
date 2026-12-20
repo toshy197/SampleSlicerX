@@ -76,6 +76,14 @@ AudioProcessorValueTreeState::ParameterLayout ChopShopProcessor::createLayout()
                 std::make_unique<AudioParameterBool> (pid (ids::play), "Play", false),
                 std::make_unique<AudioParameterBool> (pid (ids::midiOnly), "MIDI Only", false),
                 std::make_unique<AudioParameterFloat> (pid (ids::bpm), "Internal BPM", NormalisableRange<float> (40.f, 240.f, 0.1f), 130.f));
+    // Keep existing parameter indices and IDs. These scale the two parallel
+    // returns after their effects, leaving the project's mixer values untouched.
+    const auto trim = percent.withValueFromStringFunction (
+        [] (const String& s) { return jlimit (0.f, 1.f, s.getFloatValue() * 0.01f); });
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ids::bus1Return, 2 }, "Bus 1 Return",
+                                                       NormalisableRange<float> (0.f, 1.f), 1.f, trim),
+                std::make_unique<AudioParameterFloat> (ParameterID { ids::bus2Return, 2 }, "Bus 2 Return",
+                                                       NormalisableRange<float> (0.f, 1.f), 1.f, trim));
     return layout;
 }
 
@@ -94,6 +102,7 @@ cs::Macros ChopShopProcessor::macros() const
     m.notes = roundToInt (value (ids::notes));
     m.sequence = value (ids::midiOnly) < 0.5f;
     m.outGainDb = value (ids::gain);
+    m.busReturn = { value (ids::bus1Return), value (ids::bus2Return) };
     return m;
 }
 

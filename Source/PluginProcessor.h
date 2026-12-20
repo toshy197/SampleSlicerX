@@ -21,6 +21,8 @@ inline constexpr const char* gain = "gain";
 inline constexpr const char* play = "play";
 inline constexpr const char* bpm = "bpm";
 inline constexpr const char* midiOnly = "midiOnly";
+inline constexpr const char* bus1Return = "bus1Return";
+inline constexpr const char* bus2Return = "bus2Return";
 }
 
 class ChopShopProcessor : public juce::AudioProcessor

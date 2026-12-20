@@ -1,4 +1,5 @@
 #include "AudioFiles.h"
+#include <cmath>
 
 namespace cs
 {
@@ -6,13 +7,14 @@ juce::String audioFileWildcard() { return "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3
 
 bool isAudioFile (const juce::File& f) { return f.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"); }
 
-std::shared_ptr<Sample> readAudioFile (const juce::File& file)
+std::shared_ptr<Sample> readAudioFile (const juce::File& file, int maxFrames)
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (file));
-    if (r == nullptr || r->sampleRate <= 0.0 || r->lengthInSamples < 2 * kMinSliceSamples
-        || r->lengthInSamples > (juce::int64) (r->sampleRate * kMaxLoopSeconds))
+    if (r == nullptr || ! std::isfinite (r->sampleRate) || r->sampleRate <= 0.0
+        || r->lengthInSamples < 2 * kMinSliceSamples || r->lengthInSamples > maxFrames
+        || (double) r->lengthInSamples > r->sampleRate * kMaxLoopSeconds)
         return nullptr;
 
     auto s = std::make_shared<Sample>();

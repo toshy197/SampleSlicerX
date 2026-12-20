@@ -53,3 +53,7 @@ See [../todo.md](../todo.md).
 - A per-picture `badge` size in `shots.json` was ignored until `annotate.cjs` read `im.badge`.
 - Running `build-manual.ps1` through `powershell -Command` from Git Bash hits the execution policy;
   run it from PowerShell.
+
+## Unreleased manual changes
+
+Section 18 documents Bus 1 Return and Bus 2 Return in the Markdown source. The published PDF still describes the released version.
