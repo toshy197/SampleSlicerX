@@ -456,7 +456,7 @@ struct FxProcessor::State
     int64_t dropStep = -1;
 
     // reverb
-    float shimmer[2] {};
+    float shimmer[2] {}, shimmerDc[2] {};
     std::vector<float> fdl[2];
     float inBlock[2][ImpulseResponses::kBlock * 2] {};
     float outBlock[2][ImpulseResponses::kBlock] {};
@@ -511,7 +511,7 @@ struct FxProcessor::State
         lfo = 0.0;
         lp[0] = lp[1] = hp[0] = hp[1] = duckEnv = noiseEnv = 0.f;
         dropStep = -1;
-        shimmer[0] = shimmer[1] = 0.f;
+        shimmer[0] = shimmer[1] = shimmerDc[0] = shimmerDc[1] = 0.f;
         std::fill (&inBlock[0][0], &inBlock[0][0] + sizeof (inBlock) / sizeof (float), 0.f);
         std::fill (&outBlock[0][0], &outBlock[0][0] + sizeof (outBlock) / sizeof (float), 0.f);
         convFill = fdlPos = fdlFilled = convPhase = 0;   // the history is forgotten, not zeroed
@@ -705,6 +705,7 @@ struct FxProcessor::State
             fdn.setBlock ((0.25f + 0.75f * s.p[reverbp::size]) * (plate ? 0.45f : 1.f),
                           0.2f * std::pow (60.f, s.p[reverbp::decay]));
         const float shimGain = juce::jmin (0.3f, 1.4f * (1.f - fdn.gain[3]));   // 0.1 at the default Decay
+        const float dcCo = lowpassCoef (20.f, sr);
 
         for (int i = 0; i < n; ++i)
         {
@@ -771,6 +772,11 @@ struct FxProcessor::State
                     shifter.process (a, b, 2.0);
                     shimmer[0] = std::tanh (a);
                     shimmer[1] = std::tanh (b);
+                    for (int c = 0; c < 2; ++c)   // no DC goes back: left against right, the lines let it grow
+                    {
+                        shimmerDc[c] += dcCo * (shimmer[c] - shimmerDc[c]);
+                        shimmer[c] -= shimmerDc[c];
+                    }
                 }
             }
 
