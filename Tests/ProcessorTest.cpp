@@ -5,6 +5,10 @@
 #include "Core/Fx.h"
 #include "Core/Patterns.h"
 
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
 using namespace cs;
 using juce::File;
 
@@ -471,6 +475,102 @@ static void testHostTakesOver (const File& dir, const File& temp)
     CHECK (! q->isRunning() && ! q->internalPlayOn(), "a loaded state does not start the sequence");
 }
 
+// Listens as a host does for "the project changed" (updateHostDisplay, non-parameter state).
+struct StateListener : juce::AudioProcessorListener
+{
+    int changes = 0, offThread = 0;
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& d) override
+    {
+        if (! d.nonParameterStateChanged) return;
+        ++changes;
+        if (! juce::MessageManager::getInstance()->isThisTheMessageThread()) ++offThread;
+    }
+};
+
+// Runs the message loop, which the test otherwise does not have, for `ms`.
+static void pump (int ms)
+{
+    const auto from = juce::Time::getMillisecondCounter();
+    do
+    {
+        MSG m;
+        while (PeekMessageW (&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage (&m); DispatchMessageW (&m); }
+        juce::Thread::sleep (5);
+    } while (juce::Time::getMillisecondCounter() - from < (juce::uint32) ms);
+}
+
+// The host hears of every change to what it would save, so it asks to save before closing, and of
+// nothing else.
+static void testHostToldOfEdits (const File& dir, const File& temp)
+{
+    auto p = std::make_unique<ChopShopProcessor> (temp.getChildFile ("told_settings"));
+    p->setPlayConfigDetails (0, 2, kSr, 256);
+    p->prepareToPlay (kSr, 256);
+    StateListener host;
+    p->addListener (&host);
+    auto told = [&] (const std::function<void()>& fn)
+    {
+        pump (400);
+        const int before = host.changes;
+        fn();
+        pump (400);
+        return host.changes - before;
+    };
+    // exactly one report: waits for it, however busy the machine is, then for a second that must not come
+    auto toldOnce = [&] (const std::function<void()>& fn)
+    {
+        const int before = host.changes;
+        fn();
+        for (int waited = 0; host.changes == before && waited < 30000; waited += 50) pump (50);
+        pump (400);
+        return host.changes - before == 1;
+    };
+
+    CHECK (toldOnce ([&] { p->loadLoop (dir.getChildFile ("Perc/hits_a.wav")); }), "host told: a loaded loop");
+    CHECK (toldOnce ([&] { p->shared.edit ([] (Project& pr) { patterns::deleteCell (pr, 0); }); }), "host told: a deleted cell");
+    CHECK (toldOnce ([&] { p->shared.undo(); }), "host told: undo");
+    CHECK (toldOnce ([&] { p->shared.redo(); }), "host told: redo");
+    CHECK (toldOnce ([&] { p->shared.moveMarker (0, 2, p->shared.snapshot().loops[0].starts[2] + 500); }),
+           "host told: a moved slice marker");
+    CHECK (toldOnce ([&] { p->shared.edit ([] (Project& pr) { pr.guide.volumeDb = -6.f; }, false); }),
+           "host told: a guide setting, which undo does not take");
+    CHECK (toldOnce ([&] { p->setLibraryFolder (dir); }), "host told: another library folder, saved with the project");
+
+    CHECK (told ([&] { p->setLibraryFolder (dir); }) == 0, "host not told: the same folder again");
+    CHECK (told ([&] { p->shared.edit ([] (Project&) {}); }) == 0, "host not told: an edit that changed nothing");
+    CHECK (told ([&] { p->worker.update (150.0); }) == 0, "host not told: the stretch worker's audio");
+    CHECK (told ([&] { p->previewFile (dir.getChildFile ("top.wav"), false); run (*p, 4800); p->stopFilePreview(); }) == 0,
+           "host not told: a preview");
+    juce::MemoryBlock state;
+    CHECK (told ([&] { p->getStateInformation (state); }) == 0, "host not told: a save");
+    CHECK (told ([&] { p->setStateInformation (state.getData(), (int) state.getSize()); }) == 0, "host not told: a state it loads");
+    auto tree = juce::ValueTree::readFromData (state.getData(), state.getSize());
+    for (auto child : tree.getChildWithName ("PROJECT"))
+        if (child.hasType ("LOOP")) child.removeProperty ("file", nullptr);   // before 1.5: the load fills the paths in
+    juce::MemoryOutputStream old;
+    tree.writeToStream (old);
+    CHECK (told ([&] { p->setStateInformation (old.getData(), (int) old.getDataSize()); }) == 0
+               && p->shared.snapshot().loops[0].file.isNotEmpty(),
+           "host not told: an old state it loads");
+
+    // a drag: many edits, one undo step
+    pump (400);
+    const int before = host.changes;
+    p->shared.pushUndo();
+    int edits = 0;
+    for (const auto from = juce::Time::getMillisecondCounter(); juce::Time::getMillisecondCounter() - from < 1500; ++edits)
+    {
+        p->shared.edit ([edits] (Project& pr) { pr.pattern.swing = (float) (edits % 100) / 100.f; }, false);
+        pump (5);
+    }
+    pump (400);
+    std::printf ("host told %d times of a 1.5 s drag of %d edits\n", host.changes - before, edits);
+    CHECK (edits > 20 && host.changes - before >= 1 && host.changes - before <= 8, "host told: a long drag does not flood it");
+    CHECK (host.offThread == 0, "host told: from the message thread");
+    p->removeListener (&host);
+}
+
 // 1.12 (review 2.4): closing the plugin while long loops are being stretched does not wait for the
 // stretch, and what was cut off installs nothing.
 static void testWorkerStopsQuickly()
@@ -527,6 +627,7 @@ int main()
     testEffectsThroughProcessor (lib, temp);
     testBounce (lib, temp);
     testHostTakesOver (lib, temp);
+    testHostToldOfEdits (lib, temp);
     testWorkerStopsQuickly();
 
     temp.deleteRecursively();

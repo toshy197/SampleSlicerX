@@ -51,6 +51,13 @@ public:
     void moveMarker (int slot, int index, int sample);
     void clearAll();
 
+    // True once after the user changed what a save would hold: an edit, undo, redo or
+    // noteUserChange(). Not a state load, not the stretch worker. The processor tells the host.
+    bool takeUserChange() noexcept    { return userChange.exchange (false); }
+    void noteUserChange() noexcept    { userChange = true; }   // for saved state kept outside the project
+    // Completes a state load: not undoable and not a change of the user's.
+    void amend (const std::function<void (Project&)>& fn);
+
     // Result of the stretch worker. Ignored if the loop has changed since. Not undoable.
     void installProcessed (int slot, uint64_t loopId, SamplePtr processed, std::vector<int> starts,
                            int end, double bpm, float semis);
@@ -64,6 +71,10 @@ public:
 
 private:
     void commit (Project&& next);     // writer mutex must be held
+    // Whether committing `next` would change what a save holds, and nobody knows yet; writer mutex held
+    bool changesSave (const Project& next) const;
+    // The project as saved. Without audio each loop's id stands for it, for comparing.
+    juce::ValueTree toValueTree (const Project&, bool withAudio) const;
     Project stripped() const;         // current state without worker buffers
     void restore (Project&& next);
     void trimUndo();                  // drops the oldest steps past the audio limit; writer mutex held
@@ -72,6 +83,7 @@ private:
     mutable juce::CriticalSection writer;
     std::deque<Project> undoStack, redoStack;
     std::vector<SamplePtr> retired;
+    std::atomic<bool> userChange { false };
     uint64_t idCounter = 0;
     size_t undoAudioLimit;
 
