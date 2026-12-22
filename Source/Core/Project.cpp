@@ -152,8 +152,24 @@ void SharedProject::edit (const std::function<void (Project&)>& fn, bool undoabl
     if (undoable) pushUndo();
     auto next = snapshot();
     fn (next);
+    const bool changed = changesSave (next);
     commit (std::move (next));
+    ++edits;
+    if (changed) userChange = true;
     if (undoable) trimUndo();
+}
+
+void SharedProject::amend (const std::function<void (Project&)>& fn)
+{
+    const juce::ScopedLock wl (writer);
+    auto next = snapshot();
+    fn (next);
+    commit (std::move (next));
+}
+
+bool SharedProject::changesSave (const Project& next) const
+{
+    return ! userChange.load() && ! toValueTree (project, false).isEquivalentTo (toValueTree (next, false));
 }
 
 void SharedProject::pushUndo()
@@ -204,7 +220,10 @@ void SharedProject::restore (Project&& next)
         l.pSemis = cur.pSemis;
         l.pId = cur.pId;
     }
+    const bool changed = changesSave (next);
     commit (std::move (next));
+    ++edits;
+    if (changed) userChange = true;
 }
 
 bool SharedProject::undo()
@@ -424,7 +443,12 @@ void SharedProject::encodedAudio (int slot, const Loop& l, juce::MemoryBlock& fl
 
 juce::ValueTree SharedProject::toValueTree() const
 {
-    const Project p = snapshot();   // encode outside the lock so a save never blocks the audio thread
+    // encode outside the lock so a save never blocks the audio thread
+    return toValueTree (snapshot(), true);
+}
+
+juce::ValueTree SharedProject::toValueTree (const Project& p, bool withAudio) const
+{
     juce::ValueTree t ("PROJECT");
     t.setProperty ("version", 5, nullptr);   // 3: 1.8, twelve knobs a slot; 4: 1.9, Filter and Dynamics as the original;
                                              // 5: 1.10, Glitch and Grains as the original
@@ -436,20 +460,26 @@ juce::ValueTree SharedProject::toValueTree() const
         const auto& l = p.loops[(size_t) i];
         if (! l.loaded())
         {
-            const juce::ScopedLock cl (encodedLock);   // an emptied slot lets its saved audio go
-            encoded[(size_t) i] = {};
+            if (withAudio)
+            {
+                const juce::ScopedLock cl (encodedLock);   // an emptied slot lets its saved audio go
+                encoded[(size_t) i] = {};
+            }
             continue;
         }
         juce::MemoryBlock flac;
         double gain = 1.0;
-        encodedAudio (i, l, flac, gain);
-        if (flac.isEmpty()) continue;
+        if (withAudio)
+        {
+            encodedAudio (i, l, flac, gain);
+            if (flac.isEmpty()) continue;
+        }
 
         juce::ValueTree lt ("LOOP");
         lt.setProperty ("slot", i, nullptr);
         lt.setProperty ("name", l.name, nullptr);
         lt.setProperty ("file", l.file, nullptr);
-        lt.setProperty ("audio", flac, nullptr);
+        lt.setProperty ("audio", withAudio ? juce::var (flac) : juce::var ((juce::int64) l.id), nullptr);
         if (gain != 1.0) lt.setProperty ("gain", gain, nullptr);
         const auto& s = l.slicing;
         lt.setProperty ("slicing", join ({ (int) s.mode, s.sensitivity, s.minGap, s.rangeStart, s.rangeEnd,
@@ -752,6 +782,8 @@ bool SharedProject::fromValueTree (const juce::ValueTree& t)
     undoStack.clear();
     redoStack.clear();
     commit (std::move (p));
+    ++edits;
+    userChange = false;     // what was not yet told is gone with the old project
     return true;
 }
 }

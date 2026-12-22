@@ -577,8 +577,8 @@ static void testMidiAndPreview()
     const auto full = run (pr, {}, 512, 512, false, many, &q);
     CHECK (q.activeVoices() == kVoices, "voices are capped at 28");
 
-    // 1.12 (review 1.3): audio replaced under playing voices (a new stretch) fades them out over
-    // 5 ms instead of cutting them, which clicked
+    // 1.12 (review 1.3): audio replaced under playing voices (another file in the slot) fades them out
+    // over 5 ms instead of cutting them, which clicked
     auto swapped = quarters();
     swapped.loops[0].id = 99;
     const float last = full.at (511);
@@ -602,6 +602,42 @@ static void testMidiAndPreview()
     fresh.loops[0].id = 99;
     o = run (fresh, {}, 1024, 512, false, {}, &h);
     CHECK (o.at (10) > 0.05f && watch.expired(), "a voice lets its audio go when it has faded");
+
+    // A new stretch of the same audio (tempo, pitch) replaces nothing: the sounding hit plays to its
+    // end on the audio it holds, and the next one takes the new version.
+    auto louder = [] (Project project)
+    {
+        auto copy = std::make_shared<Sample> (*project.loops[0].source);
+        copy->audio.applyGain (2.f);
+        project.loops[0].processed = copy;
+        project.loops[0].pStarts = project.loops[0].starts;
+        project.loops[0].pEnd = project.loops[0].end;
+        project.loops[0].pId = 7;
+        return project;
+    };
+    const auto plain = quarters();
+    const auto stretched = louder (plain);
+    for (bool back : { false, true })                 // and when the stretch goes again
+    {
+        Player s;
+        s.prepare (kTestSr);
+        const auto& from = back ? stretched : plain;
+        const auto& to = back ? plain : stretched;
+        const float was = back ? 0.2f : 0.1f, now = back ? 0.1f : 0.2f;
+        run (from, {}, 512, 512, false, { { 0, kRootNote, true } }, &s);
+        o = run (to, {}, kSlice, 512, false, {}, &s);
+        CHECK (near (o.at (0), was) && near (o.at (kSlice - 600), was) && o.at (kSlice - 500) == 0.f,
+               "a new stretched version: the sounding hit plays to its end on the old one");
+        o = run (to, {}, 1024, 512, false, { { 0, kRootNote, true } }, &s);
+        CHECK (near (o.at (300), now), "a new stretched version: the next hit takes it");
+    }
+    Player r;
+    r.prepare (kTestSr);
+    run (plain, {}, 512, 512, false, { { 0, kRootNote, true } }, &r);
+    auto removed = plain;
+    removed.loops[0] = {};
+    o = run (removed, {}, 1024, 512, false, {}, &r);
+    CHECK (o.at (100) > 0.f && o.at ((int) (0.005 * kTestSr) + 2) == 0.f, "a removed loop fades its voices out");
 }
 
 static void testGuide()

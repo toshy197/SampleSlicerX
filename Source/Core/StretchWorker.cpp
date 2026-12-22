@@ -25,12 +25,12 @@ StretchWorker::Job StretchWorker::wanted (const Project& p, int slot, double bpm
     return j;
 }
 
-bool StretchWorker::matches (const Project& p, int slot, const Job& j) const
+bool StretchWorker::matches (const Project& p, int slot, const Job& j, double slack) const
 {
     const auto& d = done[(size_t) slot];
     const auto& l = p.loops[(size_t) slot];
     return d.loopId == j.loopId && l.pId != 0 && l.pId == d.installedId && d.starts == j.starts && d.end == j.end
-           && std::abs (d.ratio - j.ratio) < 1.0e-4 && std::abs (d.semis - j.semis) < 0.01f;
+           && std::abs (d.ratio - j.ratio) < juce::jmax (1.0e-4, slack * j.ratio) && std::abs (d.semis - j.semis) < 0.01f;
 }
 
 bool StretchWorker::upToDate (double bpm) const
@@ -38,12 +38,12 @@ bool StretchWorker::upToDate (double bpm) const
     const juce::ScopedLock sl (busy);
     const auto p = shared.snapshot();
     for (int i = 0; i < kMaxLoops; ++i)
-        if (p.loops[(size_t) i].loaded() && ! matches (p, i, wanted (p, i, bpm)))
+        if (p.loops[(size_t) i].loaded() && ! matches (p, i, wanted (p, i, bpm), 0.0))
             return false;
     return true;
 }
 
-void StretchWorker::update (double bpm)
+void StretchWorker::update (double bpm, double slack)
 {
     const juce::ScopedLock sl (busy);
     // On the worker thread a stop ends the pass at once, with nothing half done installed. On any
@@ -56,7 +56,7 @@ void StretchWorker::update (double bpm)
         const auto& l = p.loops[(size_t) i];
         if (! l.loaded()) continue;
         auto j = wanted (p, i, bpm);
-        if (matches (p, i, j)) continue;
+        if (matches (p, i, j, slack)) continue;
 
         std::shared_ptr<Sample> out = stretchAndShift (*l.source, j.ratio, j.semis, stopping);
         if (stopping()) return;
@@ -78,22 +78,48 @@ void StretchWorker::update (double bpm)
     }
 }
 
+void StretchWorker::setRendering (bool now) noexcept
+{
+    if (rendering.exchange (now) != now) newRender = true;
+}
+
+void StretchWorker::updateForRender (double bpm, double seconds)
+{
+    const juce::ScopedLock sl (busy);   // waits out a pass the worker thread is in
+    bool ramping = false;   // the first change after a rest (a tempo map's step) is no ramp yet
+    if (newRender.exchange (false))                   { renderBpm = bpm; rested = kRestSeconds; }
+    else if (std::abs (bpm - renderBpm) > kRestBpm)   { ramping = rested < kRestSeconds; renderBpm = bpm; rested = 0.0; }
+    else                                              { rested += seconds; ramping = rested < kRestSeconds; }
+    update (bpm, ramping ? kRampSlack : 0.0);
+}
+
 void StretchWorker::run()
 {
     double last = 0.0;
-    int stable = 0;
+    int stable = 0, unsettled = 0;
     while (! threadShouldExit())
     {
-        // wait for the tempo to settle so a tempo ramp doesn't restretch on every step
+        // wait for the tempo to settle so a tempo ramp doesn't restretch on every step; while it
+        // goes on moving (300 ms), redo what has drifted more than kRampSlack
         const double bpm = tempo.load();
-        stable = std::abs (bpm - last) < 0.01 ? stable + 1 : 0;
-        last = bpm;
-        const int version = shared.version.load();
-        if (stable >= 3 && (version != checkedVersion || bpm != checkedBpm))
+        if (std::abs (bpm - last) <= kRestBpm) ++stable;
+        else { stable = 0; last = bpm; }
+        unsettled = stable >= 3 ? 0 : unsettled + 1;
+        if (! rendering.load())         // a render stretches for itself (updateForRender)
         {
-            update (bpm);           // its own installs bump the version: one more pass confirms
-            checkedVersion = version;
-            checkedBpm = bpm;
+            const juce::ScopedLock sl (busy);
+            const int version = shared.version.load();
+            if (! rendering.load())     // unless one began while this waited
+            {
+                if (stable >= 3 && (version != checkedVersion || bpm != checkedBpm))
+                {
+                    update (bpm);       // its own installs bump the version: one more pass confirms
+                    checkedVersion = version;
+                    checkedBpm = bpm;
+                }
+                else if (unsettled >= 5)
+                    update (bpm, kRampSlack);
+            }
         }
         shared.collectGarbage();
         wait (60);

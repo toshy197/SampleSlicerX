@@ -41,11 +41,19 @@ ChopShopProcessor::ChopShopProcessor (File settingsDir)
     const auto remembered = settings.getChildFile ("folder.txt").loadFileAsString().trim();
     if (File::isAbsolutePath (remembered) && File (remembered).isDirectory())
         library.setFolder (File (remembered));
+    startTimer (250);
 }
 
 ChopShopProcessor::~ChopShopProcessor()
 {
+    stopTimer();
     worker.stop();
+}
+
+void ChopShopProcessor::timerCallback()
+{
+    if (shared.takeUserChange())
+        updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
 }
 
 AudioProcessorValueTreeState::ParameterLayout ChopShopProcessor::createLayout()
@@ -113,7 +121,14 @@ void ChopShopProcessor::prepareToPlay (double sr, int)
     engine.prepare (sr);   // works in fixed chunks, so any host block size is fine
     internalPpq = 0.0;
     prepared = true;
+    worker.restartRender();
     worker.start();
+}
+
+void ChopShopProcessor::setNonRealtime (bool isNonRealtime) noexcept
+{
+    AudioProcessor::setNonRealtime (isNonRealtime);
+    worker.setRendering (isNonRealtime);   // some hosts say so on every block; only a change counts
 }
 
 bool ChopShopProcessor::isBusesLayoutSupported (const BusesLayout& l) const
@@ -178,7 +193,7 @@ void ChopShopProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
     hostRunning.store (hostDriven);
     worker.setTempo (t.bpm);
     if (isNonRealtime())
-        worker.update (t.bpm);   // an offline bounce must not race the worker thread
+        worker.updateForRender (t.bpm, n / sampleRate);   // an offline bounce must not race the worker thread
 
     {
         const ScopedTryLock sl (shared.lock);
@@ -285,6 +300,7 @@ void ChopShopProcessor::randomizeSamples()
 
 void ChopShopProcessor::setLibraryFolder (const File& folder)
 {
+    if (folder != library.folder()) shared.noteUserChange();   // saved with the project
     library.setFolder (folder);
     settings.createDirectory();
     settings.getChildFile ("folder.txt").replaceWithText (folder.getFullPathName());
@@ -377,7 +393,7 @@ void ChopShopProcessor::setStateInformation (const void* data, int size)
         missing = missing || (p.loops[(size_t) i].loaded() && p.loops[(size_t) i].file.isEmpty()
                               && File::isAbsolutePath (root.getProperty ("file" + String (i)).toString()));
     if (missing)
-        shared.edit ([&root] (cs::Project& pr)
+        shared.amend ([&root] (cs::Project& pr)
         {
             for (int i = 0; i < cs::kMaxLoops; ++i)
             {
@@ -385,7 +401,7 @@ void ChopShopProcessor::setStateInformation (const void* data, int size)
                 const auto path = root.getProperty ("file" + String (i)).toString();
                 if (l.loaded() && l.file.isEmpty() && File::isAbsolutePath (path)) l.file = path;
             }
-        }, false);
+        });
     const auto folder = root.getProperty ("folder").toString();
     if (library.folder() == File() && File::isAbsolutePath (folder) && File (folder).isDirectory())
         library.setFolder (File (folder));

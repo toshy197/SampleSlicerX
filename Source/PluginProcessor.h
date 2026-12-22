@@ -25,7 +25,7 @@ inline constexpr const char* bus1Return = "bus1Return";
 inline constexpr const char* bus2Return = "bus2Return";
 }
 
-class ChopShopProcessor : public juce::AudioProcessor
+class ChopShopProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     // `settingsDir` holds the library cache and the remembered folder; tests pass a temp directory.
@@ -39,6 +39,7 @@ public:
     // juce::AudioProcessor
     void prepareToPlay (double sampleRate, int blockSize) override;
     void releaseResources() override {}
+    void setNonRealtime (bool) noexcept override;
     bool isBusesLayoutSupported (const BusesLayout&) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     juce::AudioProcessorEditor* createEditor() override;
@@ -95,6 +96,9 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    // Tells the host that the user changed the project, so it asks to save. On a timer, a few times a
+    // second at most, so a long drag does not flood it. (Parameters tell the host themselves.)
+    void timerCallback() override;
     float value (const char* id) const noexcept;
     void mixFilePreview (juce::AudioBuffer<float>&);
 

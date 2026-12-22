@@ -7,6 +7,7 @@
 #include <ChopShopFonts.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <map>
+#include <tuple>
 
 namespace ui
 {
@@ -690,6 +691,7 @@ struct Drag : juce::Component, juce::SettableTooltipClient
     std::function<juce::String (float)> show;
     std::function<juce::String()> sub;   // dial: the line under the name; the value shows while held
     std::function<void()> begin, end;
+    bool wheel = false;                  // true while a wheel notch is applied (begin and set see it)
     const icons::Icon* glyph = nullptr;  // macro and dial
     float def = 0.5f;
     float pixels = 160.f;             // drag distance for the full range
@@ -908,9 +910,14 @@ struct Drag : juce::Component, juce::SettableTooltipClient
         const float delta = w.deltaY != 0.f ? w.deltaY : w.deltaX;
         if (delta == 0.f) return;
         const float step = steps > 0 ? 1.f / (float) steps : 1.f / juce::jmin (pixels, 100.f);
-        if (begin) begin();
+        // a notch during a drag belongs to the drag's gesture: a second begin would start a new turn
+        // and nest a host parameter's change gesture
+        const bool own = ! held;
+        wheel = true;
+        if (own && begin) begin();
         apply ((get ? get() : 0.f) + (delta > 0.f ? step : -step), e.mods);
-        if (end) end();
+        if (own && end) end();
+        wheel = false;
     }
 
     juce::String getTooltip() override
@@ -1005,6 +1012,31 @@ struct Context
         edit (fn, false);
     }
 
+    // Grid, Bars and the time signature move and cut cells. While one of them is turned (one drag, or
+    // wheel notches with no other edit between) every value is made from the pattern as the turn found
+    // it, so the stops on the way leave no trace, and the whole turn is one undo step.
+    void turnEdit (const Drag& control, const std::function<void (cs::Project&)>& fn)
+    {
+        const bool goesOn = turnControl == &control && turnEdits == proc.shared.edits.load()
+                            && (control.held ? gestureRecorded || control.wheel : control.wheel && turnByWheel);
+        if (! goesOn)
+        {
+            turnFrom = proc.shared.snapshot().pattern;
+            proc.shared.pushUndo();
+            turnControl = &control;
+            turnByWheel = control.wheel && ! control.held;
+        }
+        gestureRecorded = true;
+        edit ([this, &fn] (cs::Project& p)
+        {
+            p.pattern = turnFrom;
+            fn (p);
+            auto shape = [] (const cs::Pattern& s) { return std::tie (s.bars, s.beatsPerBar, s.beatUnit, s.division); };
+            if (shape (p.pattern) == shape (turnFrom)) p.pattern = turnFrom;   // back at the first value: exactly it
+        }, false);
+        turnEdits = proc.shared.edits.load();
+    }
+
     float param (const char* id) const { return proc.apvts.getParameter (id)->getValue(); }
     void setParam (const char* id, float normalised)
     {
@@ -1026,6 +1058,10 @@ struct Context
 
 private:
     bool gestureRecorded = false;
+    const Drag* turnControl = nullptr;   // the control last turned, and what its turn started from
+    cs::Pattern turnFrom;
+    int turnEdits = 0;                   // shared.edits after its last change
+    bool turnByWheel = false;
 };
 
 // Drag-and-drop payload for a slice.

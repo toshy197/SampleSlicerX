@@ -1069,6 +1069,19 @@ static void testReverb()
     const auto ring = reverbImpulse (fx, shimmer, 40.0);
     CHECK (ring.getMagnitude ((int) (38 * kTestSr), (int) (2 * kTestSr)) < 0.01f * ring.getMagnitude (0, (int) (2 * kTestSr)),
            "reverb: Shimmer at the longest Decay still fades");
+
+    // one impulse does not show it: after a real hit an offset could grow in the octave-up feedback
+    bool silent = true;
+    for (float size : { 0.f, 0.5f, 1.f })
+    {
+        auto s = defaultSlot (FxType::Reverb, 2);
+        s.p[reverbp::size] = size;
+        s.p[kMixParam] = 1.f;
+        auto b = burst ((int) (30 * kTestSr));
+        runFrom (fx, s, b, 0);
+        silent = silent && b.getMagnitude ((int) (28 * kTestSr), (int) (2 * kTestSr)) < 0.001f;
+    }
+    CHECK (silent, "reverb: Shimmer fades to silence after a hit, no offset left");
 }
 
 // Distortion, 1.8: no Bias, Bitcrush down to 1 bit with Jitter, the curve shared with the graph.

@@ -56,6 +56,7 @@ The processor writes `FxDisplay` once per block; graphs read it on the editor's 
 ## Past bugs
 
 - 1.4.0 crashed in FL Studio on the Convolve reverb and on comparing a null knob name; the six tests and pluginval did not catch it.
+- Shimmer built up an offset at its default knobs, opposite on left and right, up to full scale and for good: the octave-up feedback is now high-passed at 20 Hz. The test with one impulse did not show it; `testReverb` also plays a real hit.
 - A loaded mode beyond the type's count indexed past the end (review 1.1): fixed in 1.5.
 - Glitch and Grains in two slots made the same choices (review 3.3): fixed with `fxSeed`.
 - Convolve cost 165 % of a core at 192 kHz and switching an effect wiped buffers for 5.8 ms (review 1.4 parts 1–2): fixed in 1.11.2.

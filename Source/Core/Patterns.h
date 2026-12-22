@@ -111,6 +111,7 @@ void setBars (Project&, int bars);                           // grows by tiling,
 enum class SpeedBlock { none, tooShort, tooLong };
 SpeedBlock speedBlock (const Pattern&, bool faster);   // none: allowed
 void changeSpeed (Project&, bool faster);
+bool barFits (const Pattern&, int division);                 // a bar is a whole number of steps of that grid
 void changeDivision (Project&, int division);                // 4, 8, 12, 16, 24, 32; refused if a bar would not be whole steps
 void setTimeSignature (Project&, int beats, int unit);       // unit 1..16; refines the grid if it must
 void shiftGrid (Project&, int steps);                        // rotate the sequence
