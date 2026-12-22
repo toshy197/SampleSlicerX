@@ -26,6 +26,8 @@ scale panel. Guide drums from the top bar play under the pattern.
 
 Click in `CellGrid` -> `ctx.edit (lambda on Project)` -> `SharedProject::edit` (copy, change, `commit`, one undo step) -> the audio thread's next try-lock sees the new project -> `Player::scheduleSequencer` turns cells into events for the block -> `start` gives each event a voice -> `render` mixes voices into dry / bus 1 / bus 2 -> `Engine` (see effects.md).
 
+Grid, Bars and the time signature go through `ctx.turnEdit` (`UI/Theme.h`) instead: a turn (one drag, notches during it included, or wheel notches on one of them with no other edit, undo or state load between) applies each value to the pattern as the turn found it, so the stops on the way leave no trace and the first value gives the first pattern back. A turn is one undo step; a typed value and a double-click are turns of their own.
+
 A cut makes two cells; the second has `skip` set so it plays on from the cut, and the two parts crossfade.
 `Pattern::ppqPerStep = 4 / division`; divisions 12 and 24 are the triplet grids.
 
@@ -43,7 +45,7 @@ A cut makes two cells; the second has `skip` set so it plays on from the cut, an
 - `PlayerTest`: `testSequencer`, `testBlockSizeIndependence`, `testCellFeatures`, `testOffsets`, `testCutParts`, `testSlideAndDrum`, `testMacros`, `testBusesAndMix`, `testGuide`, `testRenderAndSafety`, and the replaced-audio fade tests (1.12).
 - `ProjectTest`: `testRandomise`, `testSliceStructure`, `testPresetLibrary`, `testCellOps` (since 1.13.3 also `placeCell` and `copyOnto`), `testCutCell`.
 - `FxTest`: `testCutIsSeamless`, `testCellPitchIsHeard`.
-- `UiTest`: presets (`04_presets`), cut (`04b_cut`), zoom, slide (`04d_slide`), Rnd / Clear (`05_rnd_clear`), shift (`05a_shift_slice`), macros and scales (`06_*`), guide (`07_guide`), sequence with three loops (`08_sequence_three_loops`).
+- `UiTest`: turning Grid, Bars and the time signature (drag, wheel, what ends a turn), presets (`04_presets`), cut (`04b_cut`), zoom, slide (`04d_slide`), Rnd / Clear (`05_rnd_clear`), shift (`05a_shift_slice`), macros and scales (`06_*`), guide (`07_guide`), sequence with three loops (`08_sequence_three_loops`).
 
 ## Open
 
@@ -51,6 +53,8 @@ A cut makes two cells; the second has `skip` set so it plays on from the cut, an
 - Not checked by ear: cutting, sliding and Drum in a DAW; the new presets and triplet grids; the guide in 3/4, 5/4, 7/8.
 
 ## Past bugs
+
+- Grid, Bars and the time signature applied every stop of a drag to the result of the last one: 1/16 → 1/16T → 1/32 rounded twice and left notes off the beat, and bars cut on the way down came back as copies.
 
 - (1.13.3, not a bug) A cell could not move by one step: a drop inside its own place did nothing and a drop in a gap put
   its start under the pointer. The body now follows the pointer by whole steps (`placeCell`).

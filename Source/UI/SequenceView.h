@@ -1320,6 +1320,9 @@ struct SequenceView : juce::Component
         twice.isEnabledNow = [this] { return pat::speedBlock (ctx.view.pattern, false) == pat::SpeedBlock::none; };
         half.onClick = [this] { ctx.edit ([] (cs::Project& p) { pat::changeSpeed (p, true); }); };
         twice.onClick = [this] { ctx.edit ([] (cs::Project& p) { pat::changeSpeed (p, false); }); };
+        // turned by drag or wheel, these four work from where the turn began (Context::turnEdit)
+        bars.begin = division.begin = beats.begin = unit.begin = [this] { ctx.beginGesture(); };
+
         // the number of bars: more bars repeat the pattern, fewer cut it off
         bars.def = 0.f;
         bars.steps = 7;
@@ -1329,7 +1332,7 @@ struct SequenceView : juce::Component
         bars.set = [this] (float v, const juce::ModifierKeys&)
         {
             const int b = 1 + juce::roundToInt (v * 7.f);
-            if (b != ctx.view.pattern.bars) ctx.edit ([b] (cs::Project& p) { pat::setBars (p, b); });
+            if (b != ctx.view.pattern.bars) ctx.turnEdit (bars, [b] (cs::Project& p) { pat::setBars (p, b); });
         };
         bars.typed = [] (const juce::String& t) { double b = 0.0; return cs::readNumber (t, b) ? (float) juce::jlimit (0.0, 1.0, (b - 1.0) / 7.0) : -1.f; };
         bars.setTooltip ("Length in bars: more bars repeat the pattern, fewer cut it off. Drag or use the wheel");
@@ -1364,7 +1367,8 @@ struct SequenceView : juce::Component
         division.set = [this] (float v, const juce::ModifierKeys&)
         {
             const int d = grids[juce::roundToInt (v * 5.f)];
-            if (d != ctx.view.pattern.division) ctx.edit ([d] (cs::Project& p) { pat::changeDivision (p, d); });
+            if (d != ctx.view.pattern.division && pat::barFits (ctx.view.pattern, d))
+                ctx.turnEdit (division, [d] (cs::Project& p) { pat::changeDivision (p, d); });
         };
         division.setTooltip ("Grid: the note value of one step (T: triplet). Drag or use the wheel");
 
@@ -1375,7 +1379,7 @@ struct SequenceView : juce::Component
         beats.set = [this] (float v, const juce::ModifierKeys&)
         {
             const int b = 1 + juce::roundToInt (v * 15.f);
-            if (b != ctx.view.pattern.beatsPerBar) ctx.edit ([b] (cs::Project& p) { pat::setTimeSignature (p, b, p.pattern.beatUnit); });
+            if (b != ctx.view.pattern.beatsPerBar) ctx.turnEdit (beats, [b] (cs::Project& p) { pat::setTimeSignature (p, b, p.pattern.beatUnit); });
         };
         // 1, 2, 4, 8, 16
         unit.def = 0.5f;
@@ -1386,7 +1390,7 @@ struct SequenceView : juce::Component
         unit.set = [this] (float v, const juce::ModifierKeys&)
         {
             const int u = 1 << juce::roundToInt (v * 4.f);
-            if (u != ctx.view.pattern.beatUnit) ctx.edit ([u] (cs::Project& p) { pat::setTimeSignature (p, p.pattern.beatsPerBar, u); });
+            if (u != ctx.view.pattern.beatUnit) ctx.turnEdit (unit, [u] (cs::Project& p) { pat::setTimeSignature (p, p.pattern.beatsPerBar, u); });
         };
         beats.typed = [] (const juce::String& t) { double b = 0.0; return cs::readNumber (t, b) ? (float) juce::jlimit (0.0, 1.0, (b - 1.0) / 15.0) : -1.f; };
         beats.setTooltip ("Time signature: beats in a bar");

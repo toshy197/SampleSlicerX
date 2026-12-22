@@ -154,6 +154,7 @@ void SharedProject::edit (const std::function<void (Project&)>& fn, bool undoabl
     fn (next);
     const bool changed = changesSave (next);
     commit (std::move (next));
+    ++edits;
     if (changed) userChange = true;
     if (undoable) trimUndo();
 }
@@ -221,6 +222,7 @@ void SharedProject::restore (Project&& next)
     }
     const bool changed = changesSave (next);
     commit (std::move (next));
+    ++edits;
     if (changed) userChange = true;
 }
 
@@ -780,6 +782,7 @@ bool SharedProject::fromValueTree (const juce::ValueTree& t)
     undoStack.clear();
     redoStack.clear();
     commit (std::move (p));
+    ++edits;
     userChange = false;     // what was not yet told is gone with the old project
     return true;
 }

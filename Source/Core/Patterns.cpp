@@ -219,8 +219,6 @@ constexpr int scaleMasks[kCustomScale] {
 }
 
 //==============================================================================
-static bool barFits (const Pattern& p, int division);
-
 juce::String feelName (Feel f)  { return feelNames[juce::jlimit (0, kFeels - 1, (int) f)]; }
 juce::String groupName (int g)  { return groupNames[juce::jlimit (0, kSliceGroups - 1, g)]; }
 bool isRhythm (int preset)      { return validPreset (preset) && presets[preset].rhythm; }
@@ -1083,7 +1081,7 @@ void changeSpeed (Project& pr, bool faster)
 }
 
 // A bar has to be a whole number of grid steps, or the loop drifts against the host.
-static bool barFits (const Pattern& p, int division)
+bool barFits (const Pattern& p, int division)
 {
     return (p.beatsPerBar * division) % juce::jmax (1, p.beatUnit) == 0;
 }

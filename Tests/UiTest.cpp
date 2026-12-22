@@ -821,6 +821,165 @@ int main (int argc, char** argv)
         for (int i = 0; i < 3; ++i) click (root.undo);
         CHECK (view.pattern.beatUnit == 4 && view.pattern.cells.size() == cellCount, "undo brings back the clipped cells");
 
+        {
+            // Grid, Bars and the time signature: while one is turned, the stops on the way leave no trace
+            const Pattern kept = view.pattern;
+            auto same = [] (const Pattern& a, const Pattern& b)
+            {
+                bool is = a.bars == b.bars && a.beatsPerBar == b.beatsPerBar && a.beatUnit == b.beatUnit && a.division == b.division
+                          && a.pids == b.pids && a.cells.size() == b.cells.size();
+                for (size_t i = 0; is && i < a.cells.size(); ++i)
+                    is = a.cells[i].start == b.cells[i].start && a.cells[i].length == b.cells[i].length
+                         && a.cells[i].pid == b.cells[i].pid && a.cells[i].pitch == b.cells[i].pitch;
+                return is;
+            };
+            auto sixteenths = [&] (int bars)   // every step its own cell, told apart by its pitch
+            {
+                root.ctx.edit ([bars] (Project& p)
+                {
+                    p.pattern.bars = bars;
+                    p.pattern.beatsPerBar = p.pattern.beatUnit = 4;
+                    p.pattern.division = 16;
+                    p.pattern.cells.clear();
+                    p.pattern.pids.clear();
+                    for (int i = 0; i < 16 * bars; ++i)
+                    {
+                        Cell c;
+                        c.start = i;
+                        c.pitch = i % 16 + i / 16 - 8;
+                        c.pid = i;
+                        p.pattern.pids.push_back ({ 0, i % 8 });
+                        p.pattern.cells.push_back (c);
+                    }
+                });
+                return view.pattern;
+            };
+            auto direct = [] (const Pattern& from, const std::function<void (Project&)>& change)
+            {
+                Project p;
+                p.pattern = from;
+                change (p);
+                return p.pattern;
+            };
+            const juce::Point<float> at { 17.f, 13.f };
+            auto down = [&] (juce::Component& c) { c.mouseDown (mouse (c, at, at)); };
+            auto moveTo = [&] (juce::Component& c, float up) { c.mouseDrag (mouse (c, at.translated (0.f, -up), at)); };
+            auto release = [&] (juce::Component& c) { c.mouseUp (mouse (c, at, at)); };
+            auto turn = [&] (juce::Component& c, float notch)
+            {
+                c.mouseWheelMove (mouse (c, at, at, {}), juce::MouseWheelDetails { 0.f, notch, false, false, false });
+            };
+
+            // one drag, 1/16 -> 1/16T -> 1/32 (24 px a step)
+            auto began = sixteenths (1);
+            const auto to32 = direct (began, [] (Project& p) { patterns::changeDivision (p, 32); });
+            down (seq.division);
+            moveTo (seq.division, 24.f);
+            CHECK (view.pattern.division == 24, "grid drag: the first stop");
+            moveTo (seq.division, 48.f);
+            CHECK (same (view.pattern, to32), "grid drag: through 1/16T it gives what 1/32 alone gives");
+            moveTo (seq.division, 24.f);
+            moveTo (seq.division, 0.f);
+            CHECK (same (view.pattern, began), "grid drag: back at 1/16, the first pattern");
+            moveTo (seq.division, 24.f);
+            moveTo (seq.division, 48.f);
+            release (seq.division);
+            click (root.undo);
+            CHECK (same (view.pattern, began), "grid drag: one undo step");
+
+            // wheel notches in a row
+            turn (seq.division, 1.f);
+            turn (seq.division, 1.f);
+            CHECK (same (view.pattern, to32), "grid wheel: two notches give what 1/32 alone gives");
+            turn (seq.division, -1.f);
+            turn (seq.division, -1.f);
+            CHECK (same (view.pattern, began), "grid wheel: and back, the first pattern");
+            turn (seq.division, 1.f);
+            turn (seq.division, 1.f);
+            click (root.undo);
+            CHECK (same (view.pattern, began), "grid wheel: notches in a row are one undo step");
+
+            // another edit, an undo or a loaded state starts over
+            turn (seq.division, 1.f);
+            root.ctx.edit ([] (Project& p) { p.pattern.cells[1].pitch = 11; });
+            auto now = view.pattern;
+            turn (seq.division, -1.f);
+            CHECK (same (view.pattern, direct (now, [] (Project& p) { patterns::changeDivision (p, 16); })),
+                   "grid wheel: another edit ends the turn");
+            began = sixteenths (1);
+            turn (seq.division, 1.f);
+            turn (seq.division, 1.f);
+            click (root.undo);
+            turn (seq.division, 1.f);
+            CHECK (same (view.pattern, direct (began, [] (Project& p) { patterns::changeDivision (p, 24); })),
+                   "grid wheel: undo ends the turn");
+            juce::MemoryBlock state;
+            proc.getStateInformation (state);
+            proc.setStateInformation (state.getData(), (int) state.getSize());
+            root.ctx.sync();
+            now = view.pattern;
+            turn (seq.division, -1.f);
+            CHECK (same (view.pattern, direct (now, [] (Project& p) { patterns::changeDivision (p, 16); })),
+                   "grid wheel: a loaded state ends the turn");
+
+            // Bars 4 -> 2 -> 3 in one drag (12.9 px a bar)
+            began = sixteenths (4);
+            down (seq.bars);
+            moveTo (seq.bars, -26.f);
+            CHECK (view.pattern.bars == 2, "bars drag: down to 2");
+            moveTo (seq.bars, -13.f);
+            CHECK (same (view.pattern, direct (began, [] (Project& p) { patterns::setBars (p, 3); })),
+                   "bars drag: 4, 2, 3 keeps bar 3");
+            release (seq.bars);
+            click (root.undo);
+            CHECK (same (view.pattern, began), "bars drag: one undo step");
+
+            // a wheel notch during a drag belongs to it, also one that changes nothing
+            began = sixteenths (4);
+            down (seq.bars);
+            moveTo (seq.bars, -60.f);
+            CHECK (view.pattern.bars == 1, "bars drag: down to 1");
+            turn (seq.bars, -1.f);                                   // there is nothing below 1
+            moveTo (seq.bars, 0.f);
+            CHECK (same (view.pattern, began), "bars drag: a notch at the end of the range keeps the turn");
+            moveTo (seq.bars, -26.f);
+            release (seq.bars);
+            click (root.undo);
+            CHECK (same (view.pattern, began), "bars drag: and it stays one undo step");
+
+            // and does not open a second change gesture on a host parameter
+            struct Gestures : juce::AudioProcessorParameter::Listener
+            {
+                int open = 0, most = 0;
+                void parameterValueChanged (int, float) override {}
+                void parameterGestureChanged (int, bool starts) override { open += starts ? 1 : -1; most = juce::jmax (most, open); }
+            } gestures;
+            auto* tight = proc.apvts.getParameter (ids::tight);
+            const float tightWas = tight->getValue();
+            tight->addListener (&gestures);
+            down (root.macros.knobs[3]);
+            turn (root.macros.knobs[3], 1.f);
+            release (root.macros.knobs[3]);
+            tight->removeListener (&gestures);
+            CHECK (gestures.most == 1 && gestures.open == 0, "a notch during a drag stays inside its change gesture");
+            root.ctx.setParam (ids::tight, tightWas);
+
+            // the time signature, down and back
+            began = sixteenths (1);
+            down (seq.beats);
+            moveTo (seq.beats, -22.f);
+            CHECK (view.pattern.beatsPerBar == 2, "beats drag: 2 / 4");
+            moveTo (seq.beats, 0.f);
+            release (seq.beats);
+            CHECK (same (view.pattern, began), "beats drag: back at 4, the first pattern");
+            turn (seq.unit, 1.f);
+            CHECK (view.pattern.beatUnit == 8, "unit wheel: 4 / 8");
+            turn (seq.unit, -1.f);
+            CHECK (same (view.pattern, began), "unit wheel: and back, the first pattern");
+
+            root.ctx.edit ([&kept] (Project& p) { p.pattern = kept; });
+        }
+
         // macros, guide, global pitch
         drag (root.macros.knobs[3], { 20.f, 30.f }, { 20.f, -18.f });
         CHECK (proc.macros().tight > 0.2f, "macro knob drives its parameter");

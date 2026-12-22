@@ -27,6 +27,7 @@ public:
     juce::CriticalSection lock;
     Project project;
     std::atomic<int> version { 0 };   // bumped on every change; the UI and worker poll it
+    std::atomic<int> edits { 0 };     // only edits, undo, redo and state loads, not the worker's audio
 
     Project snapshot() const;
 
