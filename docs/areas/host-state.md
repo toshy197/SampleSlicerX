@@ -11,7 +11,7 @@ Drag to DAW renders the sequence (played once or repeated ×2, ×4, ×8; called 
 
 | File | Symbols |
 |---|---|
-| `PluginProcessor.h/.cpp` | `ids::` (host parameters: `gate`, `nudge`, `chance`, `tight`, `rndPitch`, `pitchScale`, `scaleNotes`, `bipolar`, `gain`, `play`, `midiOnly`, `bpm`, `bus1Return`, `bus2Return`), `createLayout`, `macros()`, `processBlock` (play head, host tempo -> `hostTempo`, internal transport, `hostTookOver`, MIDI keyboard merge, `Engine::process`, file preview), `prepareToPlay`, `isBusesLayoutSupported`, `loadLoop`, `bounceToTempFile` (runs `worker.update`, then `renderMix` from the lap the DAW is on), `getStateInformation` / `setStateInformation`, `defaultSettingsDir`, `migrateSettings`, `internalPlayOn`, `toggleInternalPlay`, `currentBpm`, `tempoFromHost`, `timerCallback` (tells the host of the user's changes) |
+| `PluginProcessor.h/.cpp` | `ids::` (host parameters: `gate`, `nudge`, `chance`, `tight`, `rndPitch`, `pitchScale`, `scaleNotes`, `bipolar`, `gain`, `play`, `midiOnly`, `bpm`, `bus1Return`, `bus2Return`), `createLayout`, `macros()`, `processBlock` (play head, host tempo -> `hostTempo`, internal transport, `hostTookOver`, MIDI keyboard merge, `Engine::process`, file preview), `prepareToPlay`, `setNonRealtime`, `isBusesLayoutSupported`, `loadLoop`, `bounceToTempFile` (runs `worker.update`, then `renderMix` from the lap the DAW is on), `getStateInformation` / `setStateInformation`, `defaultSettingsDir`, `migrateSettings`, `internalPlayOn`, `toggleInternalPlay`, `currentBpm`, `tempoFromHost`, `timerCallback` (tells the host of the user's changes) |
 | `Core/Project.h/.cpp` | `SharedProject`: `writer` lock for editors, `lock` the audio thread only try-locks; `snapshot`, `edit`, `commit`, `pushUndo`, `undo` / `redo` (60 steps; audio held only by undo capped at 512 MB), `collectGarbage`, `toValueTree` / `fromValueTree` (version 5), `encodedAudio` (24-bit FLAC per loop, scaled by a power of two above 0 dBFS, cached per loop id), `migrateSlot`, `makeDefaultProject`, `takeUserChange` / `noteUserChange`, `amend` (completes a state load) |
 | `Core/Engine.h/.cpp` | `Engine::process` (chunks of 512), `renderMix` (offline render for the drag) |
 | `Core/StretchWorker.*`, `Core/Library.*` | The two background threads (see loops.md) |
@@ -27,6 +27,7 @@ Drag to DAW renders the sequence (played once or repeated ×2, ×4, ×8; called 
 - **Audio thread**: `processBlock` -> `Engine` -> `Player` and `FxRack`. Allocates nothing, only try-locks `lock`; if the try-lock fails it outputs silence for that block, never waits.
 - **Message thread**: editor, `ctx.edit`, state save / load, drag render (review 1.5).
 - **Stretch worker** and **library** threads: low priority, stop on `threadShouldExit`.
+- **Offline render** (`setNonRealtime`): `processBlock` stretches on its own thread (`updateForRender`) and the worker thread stands aside.
 
 ## Rules
 
@@ -40,7 +41,7 @@ Drag to DAW renders the sequence (played once or repeated ×2, ×4, ×8; called 
 
 ## Tests
 
-- `ProcessorTest`: `testLibrary`, `testMigrateSettings`, `testReturnParameters` (order, defaults and legacy restore), `testProcessor`, `testEffectsThroughProcessor`, `testBounce`, `testHostTakesOver`, `testHostToldOfEdits`, `testWorkerStopsQuickly`.
+- `ProcessorTest`: `testLibrary`, `testMigrateSettings`, `testReturnParameters` (order, defaults and legacy restore), `testProcessor`, `testEffectsThroughProcessor`, `testBounce`, `testHostTakesOver`, `testHostToldOfEdits`, `testTempoRamp`, `testWorkerStopsQuickly`.
 - `ProjectTest`: `testState`, `testStateEdges`, `testStateCache`, `testMigration` and the effect migrations, `testUndoAudioLimit`, `testMarkersAndUndo`.
 - `FxTest`: `testExtremeHostTempo`, `testRenderFromLap`.
 - `debug-test.ps1`: all six in Debug, failing on any JUCE assertion or leak.

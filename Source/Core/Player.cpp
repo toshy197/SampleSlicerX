@@ -46,14 +46,13 @@ struct Source
     const Sample* sample = nullptr;
     const std::vector<int>* starts = nullptr;
     int end = 0;
-    uint64_t id = 0;
 };
 
 Source sourceOf (const Loop& l) noexcept
 {
     if (l.processed != nullptr && l.pStarts.size() == l.starts.size())
-        return { &l.processed, l.processed.get(), &l.pStarts, l.pEnd, l.pId };
-    return { &l.source, l.source.get(), &l.starts, l.end, l.id };
+        return { &l.processed, l.processed.get(), &l.pStarts, l.pEnd };
+    return { &l.source, l.source.get(), &l.starts, l.end };
 }
 
 float loopGain (const Project& pr, int slot) noexcept
@@ -358,7 +357,7 @@ void Player::start (const Project& pr, const Macros& m, const Event& e)
     v.active = true;
     v.loop = e.ref.loop;
     v.slice = e.ref.slice;
-    v.audioId = src.id;
+    v.loopId = loop.id;
     v.sample = src.sample;
     v.hold = *src.owner;
     v.pos = pos;
@@ -506,8 +505,9 @@ void Player::process (const Project& pr, const Macros& m, const Transport& t, co
     numEvents = 0;
     if (n <= 0) return;
 
-    // Voices whose audio has been replaced since the last block fade out over 5 ms, still reading the
-    // old audio, which they hold (review 1.3: they stopped dead and could click). Finished voices let
+    // Voices whose loop was replaced or removed since the last block fade out over 5 ms, still reading
+    // the old audio, which they hold (review 1.3: they stopped dead and could click). A new stretch of
+    // the same audio (tempo, pitch) leaves them be: they finish on what they hold. Finished voices let
     // their audio go.
     for (auto& v : voices)
     {
@@ -516,8 +516,8 @@ void Player::process (const Project& pr, const Macros& m, const Transport& t, co
             if (v.hold != nullptr) v.hold.reset();
             continue;
         }
-        const auto src = sourceOf (pr.loops[(size_t) v.loop]);
-        if (src.sample != v.sample || src.id != v.audioId) release (v, juce::roundToInt (0.005 * sr));
+        const auto& loop = pr.loops[(size_t) v.loop];
+        if (! loop.loaded() || loop.id != v.loopId) release (v, juce::roundToInt (0.005 * sr));
     }
 
     // preview requests from the UI

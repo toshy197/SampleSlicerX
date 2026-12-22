@@ -77,11 +77,12 @@ private:
         bool active = false;
         Lane lane = Lane::sequencer;
         int note = -1, loop = 0, slice = -1;
-        uint64_t audioId = 0;
-        const Sample* sample = nullptr;   // revalidated against the project every block
-        // Keeps `sample` alive while the voice plays, so audio replaced under it (a new stretch) can
-        // fade out instead of stopping dead (1.12). The project or its retired list always holds the
-        // buffer too, so letting go here never frees it on the audio thread.
+        uint64_t loopId = 0;              // Loop::id at the start, checked against the project every block
+        const Sample* sample = nullptr;
+        // Keeps `sample` alive while the voice plays: a hit finishes on it when a new stretch takes its
+        // place, and fades out on it instead of stopping dead when the loop's audio is replaced (1.12).
+        // The project or its retired list always holds the buffer too, so letting go here never frees
+        // it on the audio thread.
         SamplePtr hold;
         double pos = 0.0, end = 0.0, rate = 1.0;
         int age = 0, length = 0;          // output samples

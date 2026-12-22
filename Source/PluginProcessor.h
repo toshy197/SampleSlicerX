@@ -39,6 +39,7 @@ public:
     // juce::AudioProcessor
     void prepareToPlay (double sampleRate, int blockSize) override;
     void releaseResources() override {}
+    void setNonRealtime (bool) noexcept override;
     bool isBusesLayoutSupported (const BusesLayout&) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     juce::AudioProcessorEditor* createEditor() override;
