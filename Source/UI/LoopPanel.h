@@ -582,7 +582,7 @@ struct WaveStrip : juce::Component
     LoopPanel& panel;
     int dragging = 0;                // 1 = range start, 2 = range end, 3 = the view bar, 4 = a marker
     int selected = -1;               // selected slice
-    int movingMarker = -1, movingTo = 0;
+    int movingMarker = -1, movingFrom = 0, movingTo = 0;
     uint64_t shownId = 0;            // the audio the selection belongs to
     juce::TextEditor startBox;
     double viewStart = 0.0, viewEnd = 1.0;   // the part of the loop shown, as fractions of its length
@@ -640,7 +640,8 @@ struct WaveStrip : juce::Component
         if (selected < 0 || ! l.loaded()) return;
         const auto text = startBox.getText().trim().toLowerCase().replaceCharacter (',', '.');
         const double seconds = text.retainCharacters ("0123456789.").getDoubleValue() * (text.endsWith ("ms") ? 0.001 : 1.0);
-        ctx.proc.shared.moveMarker (ctx.selectedLoop, selected, juce::roundToInt (seconds * l.source->sampleRate));
+        const double sample = juce::jmin ((double) l.end, seconds * l.source->sampleRate);   // a huge number fits no int
+        ctx.proc.shared.moveMarker (ctx.selectedLoop, selected, juce::roundToInt (sample));
         ctx.sync();
         showStart();
     }
@@ -827,7 +828,7 @@ struct WaveStrip : juce::Component
         {
             dragging = 4;
             movingMarker = m;
-            movingTo = panel.loop().starts[(size_t) m];
+            movingFrom = movingTo = panel.loop().starts[(size_t) m];
         }
         else if (const int s = sliceAt (e.position.x); s >= 0 && e.getNumberOfClicks() == 1)
         {
@@ -836,9 +837,20 @@ struct WaveStrip : juce::Component
             ctx.proc.engine.player.preview ({ ctx.selectedLoop, s });
         }
     }
+    // The loop can change under a drag (undo, the DAW loading a state): then the drag ends and moves nothing.
+    bool dragLost()
+    {
+        const auto& l = panel.loop();
+        const bool same = l.loaded() && (dragging != 4 || (movingMarker < (int) l.starts.size() && l.starts[(size_t) movingMarker] == movingFrom));
+        if (dragging == 0 || same) return false;
+        dragging = 0;
+        movingMarker = -1;
+        repaint();
+        return true;
+    }
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (dragging == 0) return;
+        if (dragging == 0 || dragLost()) return;
         if (dragging == 3) { showAround (e.position.x); return; }
         if (dragging == 4)
         {
@@ -857,11 +869,11 @@ struct WaveStrip : juce::Component
     }
     void mouseUp (const juce::MouseEvent&) override
     {
-        if (dragging == 4 && movingMarker >= 0)
+        if (! dragLost() && dragging == 4)
         {
             const int i = movingMarker, to = movingTo;
             movingMarker = -1;
-            if (to != panel.loop().starts[(size_t) i])
+            if (to != movingFrom)
             {
                 ctx.proc.shared.moveMarker (ctx.selectedLoop, i, to);
                 ctx.sync();

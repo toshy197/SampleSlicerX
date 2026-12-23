@@ -1,4 +1,5 @@
 #include "AudioFiles.h"
+#include <algorithm>
 #include <cmath>
 
 namespace cs
@@ -7,14 +8,20 @@ juce::String audioFileWildcard() { return "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3
 
 bool isAudioFile (const juce::File& f) { return f.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"); }
 
+bool plausible (const juce::AudioFormatReader& r)
+{
+    constexpr double lowest = 1000.0, highest = 768000.0;
+    return r.numChannels > 0 && r.sampleRate >= lowest && r.sampleRate <= highest
+           && r.lengthInSamples > 0 && r.lengthInSamples <= (juce::int64) (highest * kMaxLoopSeconds);
+}
+
 std::shared_ptr<Sample> readAudioFile (const juce::File& file, int maxFrames)
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (file));
-    if (r == nullptr || ! std::isfinite (r->sampleRate) || r->sampleRate <= 0.0
-        || r->lengthInSamples < 2 * kMinSliceSamples || r->lengthInSamples > maxFrames
-        || (double) r->lengthInSamples > r->sampleRate * kMaxLoopSeconds)
+    if (r == nullptr || ! plausible (*r) || r->lengthInSamples < 2 * kMinSliceSamples
+        || r->lengthInSamples > maxFrames || (double) r->lengthInSamples > r->sampleRate * kMaxLoopSeconds)
         return nullptr;
 
     auto s = std::make_shared<Sample>();
@@ -26,6 +33,11 @@ std::shared_ptr<Sample> readAudioFile (const juce::File& file, int maxFrames)
         return nullptr;
     if (r->numChannels < 2)
         s->audio.copyFrom (1, 0, s->audio, 0, 0, n);
+    for (int c = 0; c < 2; ++c)
+    {
+        float* x = s->audio.getWritePointer (c);
+        std::replace_if (x, x + n, [] (float v) { return ! std::isfinite (v); }, 0.f);
+    }
     return s;
 }
 

@@ -34,10 +34,12 @@ The editor's 30 Hz timer reads the processor's atomics (playhead, sounding slice
 - Repaint only what changed: the playhead, the sounding dot, knobs the host moved; graphs when the project changes.
 - No SuperSlicer or Virtual Riot names, logos, screenshots or sounds anywhere in the UI.
 - Popups and async callbacks must check that their component still exists.
+- `ctx.view` is not refreshed while a mouse button is down, and the DAW may load a state meanwhile: an edit made during a drag checks its index against the project it is given, not against `ctx.view`.
+- JUCE sends a double click as `mouseDown`, `mouseUp`, `mouseDoubleClick`, in that order: the second press is already over when `mouseDoubleClick` runs.
 
 ## Tests
 
-- `UiTest` (one long `main`): builds the editor headless, clicks through every screen, checks behaviour, and with a folder argument writes a PNG per screen (`01_empty` ... `16_design_state`) and `00_icons.png`. Settings (`01a`–`01c`), scaled 75 % (`15_scaled_75`), the design-file state (`16_design_state`), the tempo box checks (1.12). `SSX_SHOT_THEME` / `SSX_SHOT_SCALE` pick the snapshots' theme and pixel scale for the user manual (`docs/manual/build-manual.ps1`); a UI change means new manual pictures and text.
+- `UiTest` (one long `main`): builds the editor headless, clicks through every screen, checks behaviour, and with a folder argument writes a PNG per screen (`01_empty` ... `16_design_state`) and `00_icons.png`. Settings (`01a`–`01c`), scaled 75 % (`15_scaled_75`), the design-file state (`16_design_state`), the tempo box checks (1.12), a knob's gesture pairs, a menu open while the window closes. `SSX_SHOT_THEME` / `SSX_SHOT_SCALE` pick the snapshots' theme and pixel scale for the user manual (`docs/manual/build-manual.ps1`); a UI change means new manual pictures and text.
 
 ## Open
 
@@ -48,5 +50,10 @@ The editor's 30 Hz timer reads the processor's atomics (playhead, sounding slice
 
 ## Past bugs
 
+- Fixed in 1.13.5 (E-2, E-3, F-2 of `docs/review-antigravity.md`): closing the window left an open menu behind; the lower
+  panel stayed short when Clear All, undo or the DAW closed the loop settings; the wheel on a knob being dragged opened a
+  second gesture inside the first. The double-click half of F-2 was not a bug (see the order above).
+- Ctrl+Z during a drag could crash, because the drag held on to a marker that undo took away: fixed in 1.13.4. The undo keys
+  wait while a mouse button is down, and `WaveStrip::dragLost` ends a marker drag when the loop changed under it.
 - Popup menus used JUCE's grey-blue in every theme until 1.4.1.
 - The rule "the DAW took over, Play goes off" lived in the editor timer, so it failed with the window closed (review 4.1): moved to the processor in 1.5.

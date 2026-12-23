@@ -169,7 +169,7 @@ void Root::refresh()
     if (orbs.getBounds() != orbArea) orbs.setBounds (orbArea);
     // 290 wide: the hint at its foot, in Departure Mono, needs 255 px (1.7.1); Add a sample starts at 304
     if (info.getBounds() != juce::Rectangle<int> (0, 120, 290, top_ - 120)) info.setBounds (0, 120, 290, top_ - 120);
-    backdrop.panelTop = top_;
+    if (backdrop.panelTop != top_) resized();   // the lower panel moves with it, also when undo or the DAW closed the loop settings
 
     top.refresh();
     orbs.refresh();
@@ -484,6 +484,8 @@ bool ChopShopEditor::keyPressed (const juce::KeyPress& k)
     const bool redo = k == juce::KeyPress ('y', ctrl, 0) || k == juce::KeyPress ('z', juce::ModifierKeys (ctrl | shift), 0);
     if (undo || redo)
     {
+        // not in the middle of a drag: it holds on to a cell or a marker that undo may take away
+        if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return true;
         auto& shared = root->ctx.proc.shared;
         if (undo && shared.canUndo()) shared.undo();
         if (redo && shared.canRedo()) shared.redo();
@@ -510,6 +512,7 @@ ChopShopEditor::~ChopShopEditor()
 {
     openEditors.removeFirstMatchingValue (this);
     stopTimer();
+    juce::PopupMenu::dismissAllActiveMenus();   // an open menu is its own window and draws with `look`
     root.reset();
     setLookAndFeel (nullptr);
 }

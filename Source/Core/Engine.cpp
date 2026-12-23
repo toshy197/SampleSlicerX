@@ -128,8 +128,10 @@ juce::AudioBuffer<float> renderMix (const Project& project, const Macros& macros
     startPpq = juce::jmax (0.0, startPpq);
 
     const double lapPpq = pr.pattern.totalSteps() * pr.pattern.ppqPerStep();
-    const int body = juce::roundToInt (laps * lapPpq * 60.0 / bpm * sr);
-    const int total = body + juce::roundToInt (juce::jmax (0.0, tailSeconds) * sr);
+    const double bodyLength = laps * lapPpq * 60.0 / bpm * sr, tailLength = juce::jmax (0.0, tailSeconds) * sr;
+    if (bodyLength + tailLength > kLongestMix) return {};
+    const int body = juce::roundToInt (bodyLength);
+    const int total = body + juce::roundToInt (tailLength);
 
     juce::AudioBuffer<float> result (2, total);
     result.clear();

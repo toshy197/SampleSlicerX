@@ -35,7 +35,9 @@ int randomPreset (const Project&, juce::Random&);            // one on the kind 
 // The preset's hits tiled over `bars` of the pattern, with pid = abstract slice number.
 std::vector<Cell> presetCells (int preset, const Pattern& shape);
 
-void applyPreset (Project&, int preset, juce::Random&);      // new rhythm and new slices; triplets switch the grid
+// New rhythm and new slices. The grid changes if the preset's hits do not land on it (triplets, sixteenths
+// on 1/8), unless a locked cell would not land on the new one; then the hits go to the nearest step.
+void applyPreset (Project&, int preset, juce::Random&);
 void randomizeAll (Project&, juce::Random&);                 // preset + slices + maybe modifiers
 void randomizeSlices (Project&, juce::Random&);              // keeps rhythm and repetition structure
 // A new rhythm of about `hitsPerBar` hits a bar in `feel`, every hit its own slice.
@@ -106,14 +108,16 @@ void toggleLock (Project&, int step);                        // on empty space: 
 // sequence shape
 void setBars (Project&, int bars);                           // grows by tiling, shrinks by clipping
 // Double speed (faster) or half speed for the whole sequence. Faster halves every cell, on a finer
-// grid if a cell has an odd length, and drops to half the bars (one bar: plays twice). Slower doubles
+// grid if a cell has an odd length, and drops to half the bars (an odd number of bars: plays twice). Slower doubles
 // every cell and the bars.
 enum class SpeedBlock { none, tooShort, tooLong };
 SpeedBlock speedBlock (const Pattern&, bool faster);   // none: allowed
 void changeSpeed (Project&, bool faster);
 void changeDivision (Project&, int division);                // 4, 8, 12, 16, 24, 32; refused if a bar would not be whole steps
 void setTimeSignature (Project&, int beats, int unit);       // unit 1..16; refines the grid if it must
-void shiftGrid (Project&, int steps);                        // rotate the sequence
+// Rotates the sequence. A cell that runs past the end is cut in two, the second part plays on at the top;
+// the next shift joins them first, so shifting back gives the same cells.
+void shiftGrid (Project&, int steps, double hostBpm);
 void shiftSlices (Project&, int cells);                      // rhythm stays, the sounds move along the cells
 
 // keyboard

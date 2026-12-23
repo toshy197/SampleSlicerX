@@ -208,6 +208,34 @@ int main (int argc, char** argv)
         writeImage (mark, "00_wordmark_check");
     }
 
+    {
+        // a knob's gestures come in pairs, one at a time: the host records them
+        ui::Drag d;
+        float v = 0.2f;
+        int open = 0, most = 0, begun = 0;
+        d.get = [&] { return v; };
+        d.set = [&] (float x, const ModifierKeys&) { v = x; };
+        d.begin = [&] { ++begun; most = juce::jmax (most, ++open); };
+        d.end = [&] { --open; };
+        d.def = 0.5f;
+        d.setBounds (0, 0, 40, 40);
+        const juce::Point<float> at (20.f, 20.f);
+        juce::MouseWheelDetails up {};
+        up.deltaY = 0.1f;
+        d.mouseDown (mouse (d, at, at));
+        d.mouseWheelMove (mouse (d, at, at), up);
+        CHECK (most == 1 && open == 1 && v == 0.2f, "the wheel waits while a knob is held");
+        d.mouseUp (mouse (d, at, at));
+        d.mouseWheelMove (mouse (d, at, at, {}), up);
+        CHECK (most == 1 && open == 0 && begun == 2 && v > 0.2f, "and then turns it");
+        // a double click as JUCE sends it: the second mouseUp comes before mouseDoubleClick
+        most = 0;
+        click (d, at);
+        click (d, at);
+        doubleClick (d, at);
+        CHECK (most == 1 && open == 0 && v == 0.5f, "a double-click's gestures do not overlap");
+    }
+
     const auto temp = File::getSpecialLocation (File::tempDirectory).getChildFile ("chopshop_ui_" + juce::Uuid().toString());
     const auto libDir = temp.getChildFile ("lib");
     makeLibrary (libDir);
@@ -555,6 +583,51 @@ int main (int argc, char** argv)
 
         click (grid, mid (1));
         CHECK (root.ctx.selectedCell == 1 && root.sequence.bar.isVisible(), "click selects a cell");
+
+        {
+            // 1.13.4: the right button locks; twice, it neither cuts a cell nor adds one
+            const auto at = mid (0, 0.3f);
+            const auto right = ModifierKeys (ModifierKeys::rightButtonModifier);
+            const bool undo = root.ctx.proc.shared.canUndo();
+            grid.mouseDoubleClick (mouse (grid, at, at, right, 2));
+            CHECK (cells.size() == 4 && root.ctx.proc.shared.canUndo() == undo, "a right double-click cuts no cell");
+            // no undo while a mouse button is down: a drag holds on to its cell
+            const auto keys = ModifierKeys::currentModifiers;
+            root.ctx.edit ([] (Project& p) { patterns::deleteCell (p, 3); });
+            ModifierKeys::currentModifiers = ModifierKeys::leftButtonModifier;
+            CHECK (editor->keyPressed (juce::KeyPress ('z', ModifierKeys::commandModifier, 0)) && cells.size() == 3, "Ctrl+Z waits until a drag is over");
+            ModifierKeys::currentModifiers = keys;
+            const auto r = grid.cellBounds (2);
+            const juce::Point<float> gap (r.getRight() + r.getWidth() * 0.5f, r.getCentreY());
+            grid.mouseDoubleClick (mouse (grid, gap, gap, right, 2));
+            CHECK (cells.size() == 3, "a right double-click adds no cell in a gap");
+            editor->keyPressed (juce::KeyPress ('z', ModifierKeys::commandModifier, 0));
+            CHECK (cells.size() == 4, "and then Ctrl+Z works");
+            // nor Delete: the drag would go on with the cell after the one removed
+            grid.mouseDown (mouse (grid, mid (1), mid (1)));
+            ModifierKeys::currentModifiers = ModifierKeys::leftButtonModifier;
+            CHECK (grid.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey)) && cells.size() == 4, "Delete waits until a drag is over");
+            ModifierKeys::currentModifiers = keys;
+            grid.mouseUp (mouse (grid, mid (1), mid (1)));
+            CHECK (grid.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey)) && cells.size() == 3, "and then Delete works");
+            while (cells.size() < 4 && root.ctx.proc.shared.canUndo()) click (root.undo);
+            // the DAW loads a state with fewer cells while an edge is dragged
+            for (const bool right : { true, false })
+            {
+                const auto last = grid.cellBounds (3);
+                const juce::Point<float> edge (right ? last.getRight() - 2.f : last.getX() + 2.f, h * 0.55f);
+                root.ctx.selectedCell = 1;
+                grid.mouseDown (mouse (grid, edge, edge));
+                CHECK (grid.zone == (right ? ui::CellGrid::Zone::rightEdge : ui::CellGrid::Zone::leftEdge), "an edge is held");
+                root.ctx.proc.shared.edit ([] (Project& p) { p.pattern.cells.resize (2); });
+                const auto to = edge.translated (right ? -last.getWidth() * 0.5f : last.getWidth() * 0.5f, 0.f);
+                grid.mouseDrag (mouse (grid, to, edge));
+                grid.mouseUp (mouse (grid, to, edge));
+                CHECK (cells.size() == 2, "an edge whose cell went away: nothing happens");
+                while (cells.size() < 4 && root.ctx.proc.shared.canUndo()) click (root.undo);
+            }
+            root.ctx.selectedCell = 1;
+        }
 
         const auto slicesBefore = view.loops[0].starts.size();
         const auto firstSlice = patterns::refOf (view, cells[0]);
@@ -1270,6 +1343,11 @@ int main (int argc, char** argv)
             strip.startBox.setText ("10 ms");
             strip.startBox.onReturnKey();
             CHECK (view.loops[0].starts[3] == view.loops[0].starts[2] + kMinSliceSamples, "a typed start stays after the previous slice");
+            strip.startBox.setText ("60000");   // seconds: past what an int holds in samples
+            strip.startBox.onReturnKey();
+            CHECK (view.loops[0].starts[3] == view.loops[0].starts[4] - kMinSliceSamples, "a start typed past the end stops before the next slice");
+            click (root.undo);
+            strip.select (3);
             strip.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
             CHECK (view.loops[0].starts.size() == 15 && strip.selected == 2, "Delete removes the selected marker");
             click (root.undo);
@@ -1291,6 +1369,19 @@ int main (int argc, char** argv)
             CHECK (view.loops[0].starts[5] > was && strip.selected == 5, "drag a marker");
             click (root.undo);
             CHECK (view.loops[0].starts[5] == was, "and undo puts it back");
+
+            // 1.13.4: the marker goes away under the drag (undo, the DAW loading a state)
+            const auto last = juce::Point<float> ((strip.xOf (view.loops[0].starts.back()) + strip.xOf (view.loops[0].end)) * 0.5f, at.y);
+            const auto before = view.loops[0].starts;
+            doubleClick (strip, last);
+            const auto marker = juce::Point<float> (strip.xOf (view.loops[0].starts.back()), at.y);
+            CHECK (view.loops[0].starts.size() == before.size() + 1, "a marker after the last one");
+            strip.mouseDown (mouse (strip, marker, marker));
+            strip.mouseDrag (mouse (strip, marker.translated (4.f, 0.f), marker));
+            click (root.undo);
+            strip.mouseDrag (mouse (strip, marker.translated (8.f, 0.f), marker));
+            strip.mouseUp (mouse (strip, marker.translated (8.f, 0.f), marker));
+            CHECK (view.loops[0].starts == before, "a marker that went away under the drag: the drag ends");
         }
         click (panel.drum);
         CHECK (view.loops[0].drum && panel.drum.isOn(), "Drum switches on at once");
@@ -1341,6 +1432,13 @@ int main (int argc, char** argv)
         click (kb, kb.keyBounds (127).getCentre());
         CHECK (kb.focusKey() == 127, "keyboard: the highest MIDI note plays");
         kb.setFirstKey (c3);
+        {
+            const auto at = kb.keyBounds (c3 + 2).getCentre();
+            kb.mouseDown (mouse (kb, at, at));
+            CHECK (proc.keyboard.isNoteOn (1, c3 + 2), "keyboard: a key held with the mouse");
+            click (root.tabs[2]);
+            CHECK (! proc.keyboard.isNoteOn (1, c3 + 2), "keyboard: leaving the tab lets the held key go");
+        }
 
         // effects
         click (root.tabs[2]);
@@ -1830,6 +1928,37 @@ int main (int argc, char** argv)
             root.tick();
             CHECK (ed.repaintsAsked == moving, "a phase that did not move repaints nothing");
             ed.readPhase = nullptr;
+
+            // the DAW loads a state while a point is held: fewer points, or another effect in the slot
+            auto hold = [&]
+            {
+                root.ctx.edit ([custom] (Project& p)
+                {
+                    auto& s = p.chains[2].slots[0];
+                    s = defaultSlot (FxType::Shaper, custom, false);
+                    s.points.clear();
+                    for (int i = 0; i < 16; ++i) s.points.push_back ({ (float) i / 15.f, 0.5f });
+                });
+                return ed.toScreen (now().points[14]);
+            };
+            auto swap = [&] (FxSlot s) { proc.shared.edit ([s] (Project& p) { p.chains[2].slots[0] = s; }); };
+            auto few = defaultSlot (FxType::Shaper, custom, false);
+            few.points = { { 0.f, 1.f }, { 0.5f, 0.2f }, { 1.f, 1.f } };
+            for (const auto& other : { few, defaultSlot (FxType::Delay, 0, false) })
+            {
+                auto at = hold();
+                ed.mouseDown (mouse (ed, at, at));
+                swap (other);
+                ed.mouseDrag (mouse (ed, at.translated (0.f, 10.f), at));
+                ed.mouseUp (mouse (ed, at.translated (0.f, 10.f), at));
+                CHECK (now().type == other.type && now().mode == other.mode && same (now().points, other.points),
+                       "a point that went away under the drag: nothing changes");
+                at = hold();
+                swap (other);
+                doubleClick (ed, at);
+                CHECK (now().type == other.type && now().mode == other.mode && same (now().points, other.points),
+                       "nor under a double-click");
+            }
             card.chooseType (FxType::None);
         }
         // 1.9: the Filter graph. The point sets Cutoff (across) and Res (up); the curve follows the moving cutoff
@@ -2163,12 +2292,26 @@ int main (int argc, char** argv)
         snapshot (*editor, "15_scaled_75");
         editor->setSize (ui::kWidth, ui::kHeight);
 
+        root.selectLoop (0);
+        CHECK (root.sequence.getY() == ui::kTallPanelTop, "loop settings push the lower panel down");
         click (root.clear);
         CHECK (view.loadedCount() == 0 && root.orbs.choose.isVisible(), "clear all");
+        const juce::Rectangle<int> lower (0, ui::kPanelTop, ui::kWidth, ui::kBarTop - ui::kPanelTop);
+        CHECK (root.sequence.getBounds() == lower && root.keyboard.getBounds() == lower && root.effects.getBounds() == lower,
+               "the loop removed while its settings were open: the lower panel gets its full height back");
         click (root.undo);
         CHECK (view.loadedCount() == 3, "clear all can be undone");
 
+        click (root.tabs[1]);
+        {
+            const auto at = root.keyboard.keyBounds (kRootNote + 2).getCentre();
+            root.keyboard.mouseDown (mouse (root.keyboard, at, at));
+        }
+        root.top.drag.showPasses();
+        CHECK (juce::Component::getNumCurrentlyModalComponents() == 1, "a menu is open");
         editor.reset();
+        CHECK (! proc.keyboard.isNoteOn (1, kRootNote + 2), "closing the window lets a held key go");
+        CHECK (juce::Component::getNumCurrentlyModalComponents() == 0, "closing the window closes its menu");
         std::unique_ptr<juce::AudioProcessorEditor> again (proc.createEditor());
         CHECK (again != nullptr, "editor reopens");
     }
@@ -2367,6 +2510,10 @@ int main (int argc, char** argv)
         for (const auto& s : cut) std::printf ("  does not fit: \"%s\"\n", s.toRawUTF8());
         CHECK (cut.isEmpty(), "every label fits its box");
     }
+
+    // one round of messages: JUCE deletes a closed menu's window there
+    juce::MessageManager::callAsync ([] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
+    juce::MessageManager::getInstance()->runDispatchLoop();
 
     temp.deleteRecursively();
     return testResult();

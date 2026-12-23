@@ -47,6 +47,9 @@ All in `docs/manual/`:
 
 See [../todo.md](../todo.md).
 
+The manual is still the 1.13.3 one. For the next PDF, from 1.13.4: ÷2 with 3, 5 or 7 bars plays the pattern twice; presets
+may refine a coarse grid; a synced note that is too long for Glitch or Delay is halved (*1 Bar* under 120 and 60 BPM).
+
 ## Past bugs
 
 - MD list numbers and picture callouts drifted apart (cell anatomy, 1.12.0).

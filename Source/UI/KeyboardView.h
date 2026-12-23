@@ -51,6 +51,17 @@ struct KeyboardView : juce::Component, juce::DragAndDropTarget
             addAndMakeVisible (*b);
     }
 
+    ~KeyboardView() override { releasePressed(); }
+    void visibilityChanged() override { if (! isVisible()) releasePressed(); }
+
+    // The processor's keyboard outlives the window: a key held with the mouse is let go when the mouse is, or
+    // when the view goes away first.
+    void releasePressed()
+    {
+        if (pressed >= 0) ctx.proc.keyboard.noteOff (1, pressed, 0.0f);
+        pressed = -1;
+    }
+
     void setFirstKey (int key)
     {
         key = juce::jlimit (0, kMaxFirst, key);
@@ -285,8 +296,7 @@ struct KeyboardView : juce::Component, juce::DragAndDropTarget
     void mouseUp (const juce::MouseEvent&) override
     {
         draggingBar = false;
-        if (pressed >= 0) ctx.proc.keyboard.noteOff (1, pressed, 0.0f);
-        pressed = -1;
+        releasePressed();
         tick();
     }
 

@@ -16,7 +16,7 @@ a cell or a slice previews it.
 |---|---|
 | `Core/Types.h` | `Project::keyMap` (`std::array<SliceRef, kKeys>`, indexed by note number), `kKeys = 128`, `kRootNote = 0` (C0), `kLegacyFirstKey = 36` (pre-0.8 projects kept 48 keys from C3) |
 | `Core/Patterns.cpp` | `assignDefaultKeys` (slices in order from `kRootNote`), `randomizeKeys`, `repairRefs` (clears keys whose slice is gone) |
-| `Core/Player.cpp` | In `Player::process`: MIDI note on -> `EventKind::noteOn` with `keyMap[note]` and velocity; note off; All Notes Off / All Sound Off release MIDI voices over 5 ms. `Lane { sequencer, midi, preview }`; `preview`, `stopPreview`, `previewingLoop` |
+| `Core/Player.cpp` | In `Player::process`: MIDI note on -> `EventKind::noteOn` with `keyMap[note]` and velocity; note off; All Notes Off / All Sound Off (`EventKind::allNotesOff`) release MIDI voices over 5 ms, each at its own place among the notes of the block. `Lane { sequencer, midi, preview }`; `preview`, `stopPreview`, `previewingLoop` |
 | `PluginProcessor.h/.cpp` | `keyboard` (`juce::MidiKeyboardState`): the on-screen keys inject notes into the host's MIDI in `processBlock` (`processNextMidiBuffer`); `ids::midiOnly` -> `Macros::sequence = false` |
 | `UI/KeyboardView.h` | `KeyboardView` (window of four octaves, `keyAt`, `paintFocus`, `paintCells`, `paintKey`, mouse, wheel, drop target `draggedSlice`) |
 | `UI/TopBar.h` | The MIDI only switch (`midiOnly`) |
@@ -29,6 +29,8 @@ A drop on a key -> `ctx.edit` sets `keyMap[key]`, one undo step.
 
 ## Rules
 
+- A preview request (`Player::preview`, `stopPreview`) is one `Event` behind `previewLock`; the audio thread only tries the lock, and takes a request it missed in the next block. The last request wins.
+- A key held with the mouse is let go when the Keyboard tab is hidden or the window closes (`KeyboardView::releasePressed`).
 - Keys are note numbers 0..127 with no offset; old projects are moved on load (`kLegacyFirstKey`).
 - A key whose slice no longer exists plays nothing (`refExists` check); `repairRefs` cleans the map.
 - MIDI voices end on note off or All Notes Off with a short release, never at once.
@@ -46,4 +48,8 @@ A drop on a key -> `ctx.edit` sets `keyMap[key]`, one undo step.
 
 ## Past bugs
 
+- Fixed in 1.13.5 (B-11, F-5 of `docs/review-antigravity.md`): two previews in quick succession could play one's slice with
+  the other's gain, pitch or bus; a key held while the window closed sounded on.
+- Fixed in 1.13.5 (B-5 of `docs/review-antigravity.md`): All Notes Off was carried out before the notes of its block, so a
+  note just before it sounded on, and held notes stopped up to a block early. Test: `testMidiAndPreview`.
 - The keyboard held 48 keys from C3 before 0.8; projects from then are moved by `kLegacyFirstKey`.

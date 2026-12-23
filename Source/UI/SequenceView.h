@@ -66,6 +66,8 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
     bool keyPressed (const juce::KeyPress& k) override
     {
         if (k.getKeyCode() != juce::KeyPress::deleteKey && k.getKeyCode() != juce::KeyPress::backspaceKey) return false;
+        // not in the middle of a drag, as undo: the drag would go on with the next cell
+        if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return true;
         const int i = ctx.selectedCell;
         if (i < 0 || i >= (int) pattern().cells.size()) return true;
         ctx.edit ([i] (cs::Project& p) { pat::deleteCell (p, i); });
@@ -499,6 +501,8 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
         const bool all = e.mods.isCommandDown();
         const int i = active;
         const int step = juce::roundToInt (stepPos (e.position.x));
+        // `view` waits while a button is down, so the project may have lost the cell (the DAW loading a state)
+        auto exists = [i] (const cs::Project& p) { return i < (int) p.pattern.cells.size(); };
 
         switch (zone)
         {
@@ -530,12 +534,16 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
             }
             case Zone::rightEdge:
                 if (step - c.start != c.length)
-                    ctx.gestureEdit ([=] (cs::Project& p) { pat::resizeCell (p, i, p.pattern.cells[(size_t) i].start, step - p.pattern.cells[(size_t) i].start); });
+                    ctx.gestureEdit ([=] (cs::Project& p)
+                    {
+                        if (exists (p)) pat::resizeCell (p, i, p.pattern.cells[(size_t) i].start, step - p.pattern.cells[(size_t) i].start);
+                    });
                 break;
             case Zone::leftEdge:
                 if (step != c.start && step < c.endStep())
                     ctx.gestureEdit ([=] (cs::Project& p)
                     {
+                        if (! exists (p)) return;
                         const int end = p.pattern.cells[(size_t) i].endStep();
                         const int lo = i > 0 ? p.pattern.cells[(size_t) i - 1].endStep() : 0;
                         const int start = juce::jlimit (lo, end - 1, step);
@@ -621,6 +629,7 @@ struct CellGrid : juce::Component, juce::DragAndDropTarget, juce::TooltipClient
 
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
+        if (e.mods.isPopupMenu()) return;   // two right clicks lock and unlock, they cut nothing
         int cell = -1;
         const auto z = hit (e.position, cell);
         const bool all = e.mods.isCommandDown();
@@ -1401,7 +1410,8 @@ struct SequenceView : juce::Component
     void shift (int by)
     {
         const bool slices = shiftBySlice;
-        ctx.edit ([slices, by] (cs::Project& p) { if (slices) pat::shiftSlices (p, by); else pat::shiftGrid (p, by); });
+        const double bpm = ctx.proc.currentBpm();
+        ctx.edit ([=] (cs::Project& p) { if (slices) pat::shiftSlices (p, by); else pat::shiftGrid (p, by, bpm); });
     }
 
     void showShiftMode()

@@ -19,6 +19,8 @@ public:
     // Brings every loop up to date on the calling thread. Not for a real-time thread.
     void update (double bpm);
     bool upToDate (double bpm) const;
+    // The project with every loop stretched to `bpm`, whatever tempo the worker thread is keeping them at.
+    Project stretchedTo (double bpm);
 
 private:
     struct Job

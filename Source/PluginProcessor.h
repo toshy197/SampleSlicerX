@@ -101,15 +101,16 @@ private:
     juce::File settings;
     juce::Random rng;
 
-    double sampleRate = 44100.0;
+    std::atomic<double> sampleRate { 44100.0 };       // also read by a drag, on the message thread
     double internalPpq = 0.0;
     std::atomic<double> bpmNow { 120.0 };
     std::atomic<bool> hostTempo { false };
     std::atomic<double> ppqNow { 0.0 };               // where the song is: the host's play head, or Play's
     std::atomic<bool> running { false }, hostRunning { false };
     std::atomic<bool> hostTookOver { true };          // the DAW has played since Play was last pressed
-    std::atomic<bool> lastPlay { false };             // the Play parameter in the last block
-    bool prepared = false;
+    juce::SpinLock playLock;                          // held while a state loads; the audio thread only tries it
+    bool lastPlay = false;                            // the Play parameter in the last block; guarded by playLock
+    std::atomic<bool> prepared { false };
 
     juce::SpinLock previewLock;           // guards the three below
     cs::SamplePtr previewSample;

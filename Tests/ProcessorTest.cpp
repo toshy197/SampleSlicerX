@@ -2,8 +2,11 @@
 #include "TestUtil.h"
 #include "PluginProcessor.h"
 #include "Core/AudioFiles.h"
+#include <limits>
 #include "Core/Fx.h"
 #include "Core/Patterns.h"
+#include <atomic>
+#include <thread>
 
 using namespace cs;
 using juce::File;
@@ -420,6 +423,25 @@ static void testBounce (const File& dir, const File& temp)
     std::printf ("bounce from lap 5 against what played there: worst difference %.6f\n", worst);
     CHECK (peak (live) > 0.05f && worst < 1.0e-4f, "bounce: starts at the lap the DAW is on");
 
+    // a DAW past 400 BPM: the bounce is at 400, loops included (B-7)
+    const auto bounceAt = [&] (double bpm)
+    {
+        head.bpm = bpm;
+        head.from = 0.0;
+        p->setPlayHead (&head);
+        run (*p, 512, 512, &head);
+        const auto f = p->bounceToTempFile (1);
+        p->setPlayHead (nullptr);
+        CHECK (f.getFileName().contains ("_400bpm_"), "bounce: the name says the tempo it is at");
+        const auto audio = readAudioFile (f);
+        f.deleteFile();
+        return audio;
+    };
+    const auto at400 = bounceAt (400.0), at500 = bounceAt (500.0);
+    bool same = at400 != nullptr && at500 != nullptr && at400->length() == at500->length() && peak (at400->audio) > 0.05f;
+    for (int i = 0; same && i < at400->length(); ++i) same = at400->audio.getSample (0, i) == at500->audio.getSample (0, i);
+    CHECK (same, "bounce: past 400 BPM the loops are stretched to the tempo of the bounce");
+
     set (*p, ids::gain, 12.f);
     p->shared.edit ([] (Project& pr) { pr.loops[0].gainDb = 12.f; });
     const auto hot = p->bounceToTempFile (1);
@@ -469,6 +491,102 @@ static void testHostTakesOver (const File& dir, const File& temp)
     q->setStateInformation (state.getData(), (int) state.getSize());
     run (*q, 4800);
     CHECK (! q->isRunning() && ! q->internalPlayOn(), "a loaded state does not start the sequence");
+}
+
+// A host that gives no usable tempo (0 before its transport is set up, or NaN): the plugin keeps its own (B-4).
+static void testHostWithoutTempo (const File& dir, const File& temp)
+{
+    for (const double bpm : { 0.0, -120.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity() })
+    {
+        auto p = std::make_unique<ChopShopProcessor> (temp.getChildFile ("no_tempo_settings"));
+        p->setPlayConfigDetails (0, 2, kSr, 256);
+        p->prepareToPlay (kSr, 256);
+        const auto file = dir.getChildFile ("Perc/hits_a.wav");
+        p->loadLoop (file);
+        set (*p, ids::bpm, 100.f);
+        Head head;
+        head.bpm = bpm;
+        head.playing = false;
+        p->setPlayHead (&head);
+        p->toggleInternalPlay();
+        const auto out = run (*p, 48000, 256, &head);
+        CHECK (std::abs (p->currentBpm() - 100.0) < 0.01 && ! p->tempoFromHost() && peak (out) > 0.05f, "no tempo from the host: plays at its own");
+        p->setPlayHead (nullptr);
+    }
+}
+
+// Calls no well-behaved host makes: a sample rate that is none, an empty state (C-4 and B-9).
+static void testOddHostCalls (const File& dir, const File& temp)
+{
+    auto p = std::make_unique<ChopShopProcessor> (temp.getChildFile ("odd_settings"));
+    p->loadLoop (dir.getChildFile ("Perc/hits_a.wav"));
+    p->shared.edit ([] (Project& pr) { pr.guide.type = GuideType::Metronome; });
+    p->setStateInformation (nullptr, 16);
+    p->setStateInformation ("junk", -1);
+    p->setStateInformation (nullptr, 0);
+    CHECK (p->shared.snapshot().loadedCount() == 1, "an empty state changes nothing");
+    p->toggleInternalPlay();
+    for (const double sr : { 0.0, -1.0, 10.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity() })
+    {
+        p->prepareToPlay (sr, 256);
+        const auto out = run (*p, 48000);
+        CHECK (peak (out) > 0.05f && std::isfinite (peak (out)), "a sample rate that is none: plays as at 44.1 kHz");
+    }
+}
+
+// A state saved with Play on is loaded while the audio thread runs: no block may take the Play it
+// brings for a press of the button.
+static void testLoadWhileRunning (const File& temp)
+{
+    auto p = std::make_unique<ChopShopProcessor> (temp.getChildFile ("load_settings"));
+    p->setPlayConfigDetails (0, 2, kSr, 32);
+    p->prepareToPlay (kSr, 32);
+    juce::MemoryBlock off, on;
+    p->getStateInformation (off);
+    set (*p, ids::play, 1.f);
+    p->getStateInformation (on);
+    auto load = [&p] (const juce::MemoryBlock& state) { p->setStateInformation (state.getData(), (int) state.getSize()); };
+    load (off);
+    run (*p, 32, 32);
+
+    // a block in the middle of the load, just after Play has changed
+    struct MidLoad : juce::AudioProcessorValueTreeState::Listener
+    {
+        explicit MidLoad (ChopShopProcessor& proc) : owner (proc) {}
+        void parameterChanged (const juce::String&, float) override
+        {
+            run (owner, 32, 32);
+            ++blocks;
+            started = started || owner.isRunning();
+        }
+        ChopShopProcessor& owner;
+        int blocks = 0;
+        bool started = false;
+    } mid (*p);
+    p->apvts.addParameterListener (ids::play, &mid);
+    load (on);
+    p->apvts.removeParameterListener (ids::play, &mid);
+    CHECK (mid.blocks == 1 && ! mid.started, "state: a block during the load does not play the sequence");
+
+    // and blocks at any other moment
+    std::atomic<bool> quit { false };
+    std::atomic<int> blocks { 0 };
+    std::thread audio ([&] { while (! quit) { run (*p, 32, 32); ++blocks; } });
+    int started = 0;
+    for (int i = 0; i < 3000; ++i)
+    {
+        load (off);
+        load (on);
+        for (const int from = blocks; blocks < from + 2;) std::this_thread::yield();
+        started += p->isRunning() || p->internalPlayOn() ? 1 : 0;
+    }
+    quit = true;
+    audio.join();
+    std::printf ("state: %d of 3000 loads with Play on started the sequence\n", started);
+    CHECK (started == 0, "state: loaded while the audio runs, Play never starts on its own");
+    p->toggleInternalPlay();
+    run (*p, 32, 32);
+    CHECK (p->isRunning(), "state: Play pressed after a load starts it");
 }
 
 // 1.12 (review 2.4): closing the plugin while long loops are being stretched does not wait for the
@@ -527,6 +645,9 @@ int main()
     testEffectsThroughProcessor (lib, temp);
     testBounce (lib, temp);
     testHostTakesOver (lib, temp);
+    testHostWithoutTempo (lib, temp);
+    testOddHostCalls (lib, temp);
+    testLoadWhileRunning (temp);
     testWorkerStopsQuickly();
 
     temp.deleteRecursively();

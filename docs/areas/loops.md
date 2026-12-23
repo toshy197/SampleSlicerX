@@ -21,7 +21,7 @@ folder by category.
 | `Core/Stretch.h/.cpp` | `stretchAndShift` (Signalsmith, fixed seed, in pieces of 8192 input samples with a `cancelled` callback) |
 | `Core/StretchWorker.h/.cpp` | Background thread: `wanted` / `matches` (does a loop need a new stretch), `update` (one loop at a time, stops on `threadShouldExit`), `stop` |
 | `Core/Library.h/.cpp` | `Library` thread: scan (subfolders are categories, up to 5000 files), `analyse`, cache `library.xml`, `randomFile` |
-| `Core/AudioFiles.h/.cpp` | Decode audio with an optional frame cap before allocation and write 32-bit float WAV |
+| `Core/AudioFiles.h/.cpp` | `readAudioFile` (optional frame cap before allocation, formats JUCE knows; NaN and Inf in a float file become silence), `plausible` (the header describes audio that can exist: 1-768 kHz, a length that fits; also asked for the FLAC in a state); `writeWav`, 32-bit float |
 | [Offline tools](../../Tools/README.md) | `Tools/SlicerTool.cpp` runs detection, manual boundaries and the native renderer. `Tools/sampleslicerx_mcp.py` exposes three local stdio calls. |
 | `PluginProcessor.cpp` | `loadLoop`, `randomizeSamples`, `setLibraryFolder`, `previewFile` / `stopFilePreview` |
 | `UI/Orbs.h` | `Orbs` (circles, dots, hover box `shownName`, tool strip, delete question) |
@@ -34,12 +34,14 @@ folder by category.
 Load (drop, Add a sample, library) -> `loadLoop` reads the file -> `setLoop` slices it, estimates
 tempo and key, gives it a new `id` -> the stretch worker sees `wanted != matches` and builds
 `processed` at the host tempo and the matched key -> `installProcessed` commits it if the loop's
-`id` is unchanged -> playing voices on the old buffer fade out over 5 ms; the next hit uses the new.
+`id` and its slices (`starts`, `end`) are the ones it was made for -> playing voices on the old buffer fade out over 5 ms; the next hit uses the new.
 Playback uses `source` while `processed` is null.
 
 ## Rules
 
-- A loop's `id` changes whenever its audio changes; the worker installs only for the `id` it stretched.
+- A loop's `id` changes whenever its audio changes; the worker installs only for the `id` and the slices it stretched.
+- After an undo, as after turning a knob, the last stretched audio plays on until the worker has the new one; only a loop that needs neither stretch nor pitch goes to its own audio at once (`SharedProject::restore`).
+- A voice whose audio was replaced fades out at the level the loop last had (`Voice::level`), never the new slot's.
 - The worker and library threads must stop promptly: check `threadShouldExit` inside long work.
 - Every buffer swap goes through `commit()`, which retires old buffers; `collectGarbage` frees them only when nothing else holds them (`use_count == 1`). The audio thread never frees audio.
 - Transient and RMS use the RMS magnitude across channels at each sample. Opposite-polarity hits retain their energy. Key detection keeps its signed mono input. Existing saved markers stay in place until a reslice.
@@ -48,7 +50,7 @@ Playback uses `source` while `processed` is null.
 
 ## Tests
 
-- `CoreTest`: `testSlicing` (since 1.13.1 hits over a steady sound, since 1.13.2 notes with a 12 ms gap before the next hit: each slice within 3 ms of its hit), `testStereoSlicing` (alternating polarity and inverted stereo ranges at 44.1, 48 and 96 kHz), `testTempoAndKey`, `testStretch`.
+- `CoreTest`: `testSlicing` (since 1.13.1 hits over a steady sound, since 1.13.2 notes with a 12 ms gap before the next hit: each slice within 3 ms of its hit), `testStereoSlicing` (alternating polarity and inverted stereo ranges at 44.1, 48 and 96 kHz), `testTempoAndKey`, `testStretch`, `testReadAudioFile` (broken headers and samples).
 - `testOnsetTiming` in `CoreTest` checks a sustained 55 Hz tone and 1 ms and 20 ms attacks at 44.1, 48, 88.2, 96, 176.4 and 192 kHz. The slow rise test uses sensitivity 0.75. The separate default-sensitivity issue in the backlog remains open.
 - `McpTest.py` (optional tools build) covers file isolation, all modes, manual boundaries, raw export and rendering through the stdio SDK.
 - `ProjectTest`: `testLoading`, `testKeyMatching`, `testMoveMarker`, `testMarkersAndUndo`, `testProcessed`.
@@ -62,6 +64,16 @@ Playback uses `source` while `processed` is null.
 
 ## Past bugs
 
+- Fixed in 1.13.5 (E-5, D-7 of `docs/review-antigravity.md`): a huge number typed as a slice's start went to its earliest
+  place instead of its latest; `Library::waitUntilAnalysed` (tests only) gave up at once when the system's millisecond
+  counter was about to start again.
+- Fixed in 1.13.5 (B-3, B-6, D-4, D-5 of `docs/review-antigravity.md`): removing or replacing a muted or quiet loop while it
+  played let out 5 ms of it at full level; a stretch finished after a marker had moved brought the old slice places back;
+  undoing a pitch or Stretch went on with the changed audio although the loop's own was right; at a quarter of the length
+  the stretcher could be handed a pointer past its output (a Debug assertion).
+- Fixed in 1.13.5 (D-2 of `docs/review-antigravity.md`): a WAV whose header gave an impossible sample rate and length
+  crashed the plugin, also from the library scan; NaN and Inf in a float file went out to the DAW. The review proposed
+  8-384 kHz; the limit is 1-768 kHz, so no real file that loaded before is refused.
 - Transient and RMS slices started up to 18 ms before the hit when a steady sound (a synth bed, a tail) was
   above 15 % of the hit's peak: `refineOnset` took the first sample over 15 % of the peak, which lay in that
   sound. Since 1.13.1 the threshold also clears 1.5 times the loudest sample before the rise. Seen on the

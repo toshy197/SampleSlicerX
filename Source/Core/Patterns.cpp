@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <tuple>
 
 namespace cs::patterns
 {
@@ -161,6 +162,7 @@ void forUnlocked (Project& pr, Fn&& fn)
 void copyModifiers (const Cell& from, Cell& to)
 {
     to.pid = from.pid;
+    to.wrapped = false;
     to.skip = from.skip;
     to.slide = from.slide;
     to.gate = from.gate;
@@ -355,15 +357,24 @@ std::vector<Cell> presetCells (int preset, const Pattern& shape)
     return cells;
 }
 
+static bool isWhole (double steps) { return std::abs (steps - std::round (steps)) < 1.0e-6; }
+
 // Moves the pattern onto a grid that `division` lands on: a triplet grid for triplet material,
-// a straight one otherwise. A grid that already fits stays.
+// a straight one otherwise. A grid that already fits stays, and so does one that a locked cell
+// would have to leave its place on.
 static void fitGrid (Project& pr, int division)
 {
     auto& p = pr.pattern;
     const bool triplet = isTripletGrid (division);
-    if (triplet == isTripletGrid (p.division) && (! triplet || p.division % division == 0)) return;
+    if (triplet == isTripletGrid (p.division) && p.division % division == 0) return;
+    auto locksFit = [&p] (int d)
+    {
+        const double scale = (double) d / p.division;
+        return std::all_of (p.cells.begin(), p.cells.end(), [scale] (const Cell& c)
+                            { return ! c.locked || (isWhole (c.start * scale) && isWhole (c.length * scale)); });
+    };
     for (int d : { division, triplet ? 24 : 32 })
-        if (barFits (p, d))
+        if (barFits (p, d) && locksFit (d))
         {
             changeDivision (pr, d);
             return;
@@ -388,6 +399,7 @@ static void placeCells (Project& pr, const std::vector<Cell>& fresh, juce::Rando
     auto result = kept;
     for (auto c : fresh)
     {
+        if ((int) result.size() >= kMaxCells) break;   // or sanitize drops the last cells, locked ones too
         // cut the new hit down to the free space between locked cells
         int a = c.start, b = c.endStep();
         for (auto& k : kept)
@@ -418,7 +430,14 @@ static void placeCells (Project& pr, const std::vector<Cell>& fresh, juce::Rando
 void applyPreset (Project& pr, int preset, juce::Random& rng)
 {
     if (! validPreset (preset)) return;
-    fitGrid (pr, presetDivision (preset));
+    // a coarse grid of the same kind stays when every hit lands on it (quarters on 1/4)
+    int length = 0;
+    const int division = presetDivision (preset);
+    const double scale = pr.pattern.division / (double) division;
+    const auto hits = presetHits (preset, length);
+    if (isTripletGrid (division) != isTripletGrid (pr.pattern.division)
+        || ! std::all_of (hits.begin(), hits.end(), [scale] (const Hit& h) { return isWhole (h.start * scale) && isWhole (h.length * scale); }))
+        fitGrid (pr, division);
     const auto fresh = presetCells (preset, pr.pattern);
     if (fresh.empty()) return;
     placeCells (pr, fresh, rng);
@@ -448,9 +467,7 @@ void randomRhythm (Project& pr, Feel feel, int hitsPerBar, juce::Random& rng)
     if (pr.loadedCount() == 0) return;
 
     const bool triplet = feel == Feel::triplet;
-    fitGrid (pr, triplet ? (hitsPerBar > 8 ? 24 : 12) : 16);
-    if (! triplet && p.division < 16 && barFits (p, 16))
-        changeDivision (pr, 16);   // dotted and syncopated hits need sixteenths
+    fitGrid (pr, triplet ? (hitsPerBar > 8 ? 24 : 12) : 16);   // dotted and syncopated hits need sixteenths
 
     // Where hits go: beats first, then the feel's own pulse, then the rest.
     const int division = p.division, steps = p.stepsPerBar();
@@ -733,6 +750,16 @@ int addCell (Project& pr, int step, juce::Random& rng)
     return cellAt (p, step);
 }
 
+// Where in its slice a part of `c` starts that begins `steps` after it: it plays on from there.
+// Repeated hits all restart where the cell does.
+static float skipAfter (const Project& pr, const Cell& c, int steps, double hostBpm)
+{
+    const auto ref = refOf (pr, c);
+    if (c.repeats != 1 || ! refExists (pr, ref)) return c.skip;
+    const double played = beatsPlayed (pr.pattern, pr.loops[(size_t) ref.loop], steps - c.offset, c.pitch, hostBpm);
+    return juce::jlimit (0.f, kMaxSkipBeats, c.skip + (float) played);
+}
+
 int cutCell (Project& pr, int i, int step, double hostBpm)
 {
     auto& p = pr.pattern;
@@ -743,6 +770,7 @@ int cutCell (Project& pr, int i, int step, double hostBpm)
     const auto ref = p.pids[(size_t) whole.pid];
 
     Cell left = whole, right = whole;
+    left.wrapped = right.wrapped = false;   // changed: cells of their own, as in every edit below
     left.length = step - whole.start;
     right.start = step;
     right.length = whole.endStep() - step;
@@ -754,12 +782,7 @@ int cutCell (Project& pr, int i, int step, double hostBpm)
     left.fadeOut = left.curveOut = 0.f;
     right.fadeIn = right.curveIn = 0.f;
 
-    // the second part plays on from where the first one stops; repeated hits all restart where the cell does
-    if (whole.repeats == 1 && refExists (pr, ref))
-    {
-        const double played = beatsPlayed (p, pr.loops[(size_t) ref.loop], step - (whole.start + whole.offset), whole.pitch, hostBpm);
-        right.skip = juce::jlimit (0.f, kMaxSkipBeats, whole.skip + (float) played);
-    }
+    right.skip = skipAfter (pr, whole, step - whole.start, hostBpm);   // the second part plays on
     right.pid = newPid (p, ref);
 
     p.cells[(size_t) i] = left;
@@ -827,8 +850,10 @@ void resizeCell (Project& pr, int i, int newStart, int newLength)
     const int lo = i > 0 ? p.cells[(size_t) i - 1].endStep() : 0;
     const int hi = i + 1 < (int) p.cells.size() ? p.cells[(size_t) i + 1].start : p.totalSteps();
     auto& c = p.cells[(size_t) i];
+    const int start = c.start, length = c.length;
     c.start = juce::jlimit (lo, hi - 1, newStart);
     c.length = juce::jlimit (1, hi - c.start, newLength);
+    if (c.start != start || c.length != length) c.wrapped = false;
     p.preset = -1;
 }
 
@@ -864,6 +889,7 @@ int moveCell (Project& pr, int i, int step)
         if (o.start > step) end = juce::jmin (end, o.start);
     Cell c = p.cells[(size_t) i];
     c.start = step;
+    c.wrapped = false;
     c.length = juce::jmin (c.length, end - step);
     c.offset = 0.f;
     p.cells.erase (p.cells.begin() + i);
@@ -900,6 +926,7 @@ int placeCell (Pattern& p, int i, int start, bool copy)
         if ((copy || k != i) && p.cells[(size_t) k].start > start) end = juce::jmin (end, p.cells[(size_t) k].start);
     Cell c = src;
     c.start = start;
+    c.wrapped = false;
     c.length = juce::jmin (src.length, end - start);
     c.offset = 0.f;
     if (copy) c.locked = false;
@@ -950,11 +977,12 @@ void copyToNext (Project& pr, int i)
     }
     else
     {
+        if ((int) p.cells.size() >= kMaxCells) return;
         int end = p.totalSteps();
         for (auto& o : p.cells)
             if (o.start > at) end = juce::jmin (end, o.start);
         Cell c = src;
-        c.locked = false;
+        c.locked = c.wrapped = false;
         c.offset = 0.f;
         c.start = at;
         c.length = juce::jmin (src.length, end - at);
@@ -978,6 +1006,7 @@ void toggleLock (Project& pr, int step)
             c.locked = ! c.locked;
         return;
     }
+    if ((int) p.cells.size() >= kMaxCells) return;
 
     int start = 0, end = p.totalSteps();
     for (auto& o : p.cells)
@@ -1064,8 +1093,8 @@ void changeSpeed (Project& pr, bool faster)
             p.division = finerGrid (p.division);
         for (auto& c : p.cells) c.skip *= 0.5f;
 
-        // the pattern now fills the first half: fewer bars, or played twice in one bar
-        if (p.bars > 1)
+        // the pattern now fills the first half: half the bars, or played twice when they do not halve (1, 3, 5, 7)
+        if (p.bars % 2 == 0)
             p.bars /= 2;
         else
         {
@@ -1119,10 +1148,39 @@ void setTimeSignature (Project& pr, int beats, int unit)
     sanitize (p);
 }
 
-void shiftGrid (Project& pr, int steps)
+// `tail` is still the rest of `head`, as shiftGrid cut it: nobody changed one of them since.
+static bool playsOn (const Cell& head, const Cell& tail)
+{
+    auto sound = [] (const Cell& c)
+    {
+        return std::tie (c.pid, c.locked, c.slide, c.gate, c.repeats, c.fadeIn, c.fadeOut, c.curveIn, c.curveOut,
+                         c.gainDb, c.pitch, c.bus1, c.bus2);
+    };
+    const bool one = head.pid >= 0 && head.repeats == 1;   // its tail starts further into the slice
+    return sound (head) == sound (tail) && tail.offset == 0.f && (one ? tail.skip > head.skip : tail.skip == head.skip);
+}
+
+static void joinWrapped (Pattern& p)
+{
+    auto& cells = p.cells;
+    for (int i = (int) cells.size(); --i >= 0;)
+    {
+        if (! cells[(size_t) i].wrapped) continue;
+        cells[(size_t) i].wrapped = false;
+        const int before = i > 0 ? i - 1 : (int) cells.size() - 1;
+        const auto tail = cells[(size_t) i];
+        auto& head = cells[(size_t) before];
+        if (before == i || head.endStep() % p.totalSteps() != tail.start || ! playsOn (head, tail)) continue;
+        head.length += tail.length;   // may run past the end, until the shift cuts it again
+        cells.erase (cells.begin() + i);
+    }
+}
+
+void shiftGrid (Project& pr, int steps, double hostBpm)
 {
     auto& p = pr.pattern;
     const int total = p.totalSteps();
+    joinWrapped (p);
     std::vector<Cell> out;
     for (auto c : p.cells)
     {
@@ -1130,9 +1188,13 @@ void shiftGrid (Project& pr, int steps)
         const int over = c.endStep() - total;
         if (over > 0)
         {
-            Cell tail = c;   // wraps around: continue at the top
+            if ((int) p.cells.size() >= kMaxCells) return;   // no room for the second part: better no shift than a lost cell
+            Cell tail = c;   // wraps around: plays on at the top
             tail.start = 0;
             tail.length = over;
+            tail.offset = 0.f;
+            tail.skip = skipAfter (pr, c, c.length - over, hostBpm);
+            tail.wrapped = true;
             out.push_back (tail);
             c.length -= over;
         }

@@ -241,6 +241,53 @@ The design is `docs/superpowers/specs/2026-12-06-effects-1.10-design.md`, approv
 - **Ctrl+Z undo, Ctrl+Y and Ctrl+Shift+Z redo** (the owner asked), when the plugin window has the keys. A text field being
   typed in keeps its own undo. Not tried in FL Studio, which may take the keys first.
 
+## Nine bugs from the review of 2026-12-20 (1.13.4)
+
+- **Glitch's place inside an event comes from the song position**, sample by sample, and is never counted on. Before, a DAW
+  that looped inside an event, or slowed down, ran past the event's end and the fade-out went far below zero: up to 562
+  times too loud. The event length is no longer rounded to whole samples, which put Glitch 27 to 63 ms off the beat after
+  five minutes. Old projects' Glitch changes a little for that reason, and for no other: with the rounding put back, the
+  pinned 1.9 sounds come out to the digit.
+- **A synced note that does not fit the 4 s buffer is halved until it does** (Glitch and Delay). It used to be cut to what
+  fitted, off the beat. Glitch needs twice a note's length, so *1 Bar* is a full bar from 120 BPM up and half a bar
+  below; Delay's *1 Bar* is a full bar from 60 BPM up. A longer buffer would cost memory in every slot.
+- **÷2 with 3, 5 or 7 bars plays the pattern twice**, as one bar always did. It used to drop the last bar's music.
+- **Shift Grid joins the cell it cut**: the part that goes to the top plays on from where the cell stopped, and carries
+  `Cell::wrapped`. The next shift joins the two first, so n clicks are one shift by n and shifting back restores the
+  cells. Both parts keep the cell's fades, gate and repeats, so nothing is lost for the way back. A part that was
+  changed since stays a cell of its own.
+- **Presets on a coarse grid**: when a preset's hits do not land on 1/4 or 1/8, the grid goes to 1/16. A preset that does
+  land (quarters on 1/4) leaves the grid alone.
+- **Locked cells win over the grid**: a preset changes between straight and triplet only if every locked cell lands on the
+  new grid exactly (1/16T and 1/32 are tried too). If not, the grid stays and the preset's hits go to the nearest step.
+- **Ctrl+Z and Ctrl+Y wait while a mouse button is down**; undo under a drag could crash. A marker drag also ends by itself
+  when the loop changes under it.
+- **A right double-click on the lane** locks and unlocks, as two right clicks do. It no longer cuts a cell or adds one.
+
+## Bugs from the Antigravity review (1.13.5)
+
+36 findings, 35 fixed. Where the fix is not the one the review proposed:
+
+- **Not a bug (F-3), and half of F-2**: JUCE calls `mouseUp` before `mouseDoubleClick`, so a double-click never nests two
+  gestures. Only the mouse wheel during a knob drag was wrong.
+- **Loading a state takes `playLock`**, and the audio thread only tries it. A flag would still let a block that had read the
+  old Play write it back after the load.
+- **Old stretched audio stays until the new one is ready** (D-4). It is dropped at once only when the loop needs no stretch
+  and no pitch, because then the original is right straight away. Dropping it always would play the wrong tempo meanwhile.
+- **Shift Grid does nothing when the pattern is full and a cell would have to be cut.** Shifting and leaving the cut part out
+  would lose music.
+- **A drag to the DAW uses 20 to 400 BPM**, the range live playback uses, and makes no file past 2 GB (101 minutes at
+  44.1 kHz, 23 minutes at 192 kHz).
+- **A sample rate below 8 kHz, or not a number, counts as 44.1 kHz**, checked once in `prepareToPlay`: every buffer needs it,
+  not only the drum sounds.
+- **Audio files from 1 to 768 kHz open**, wider than the proposed 8 to 384 kHz, so no real file that opened before is refused.
+  A FLAC that stops early still loads, with silence for the missing part.
+- **Bit Crush and its DC filter follow the sample rate**, and sound as before at 44.1 kHz. At 48 kHz a sample is held up to
+  9 % longer.
+- **OTT's lift fades out from -60 to -70 dB**, so it lifts at most 18 dB, not 24. It used to drop 24 dB within one sample.
+- **Open**: a Glitch Drop starts at full level, so one right after another event still clicks. A short fade-in would soften
+  every Drop a little; the owner decides.
+
 ## The owner's list for later, items 1 to 4 (1.13)
 
 - **Removing a loop in Loop settings asks first**, as the circles have since 1.11: the trash swaps the header's name and icons for *Delete "name"?* with Cancel and Delete. Delete removes the loop and closes Loop settings; the question goes away when another loop is shown or the panel closes. Undo brings the loop back.

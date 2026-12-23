@@ -52,8 +52,8 @@ public:
     void clearAll();
 
     // Result of the stretch worker. Ignored if the loop has changed since. Not undoable.
-    void installProcessed (int slot, uint64_t loopId, SamplePtr processed, std::vector<int> starts,
-                           int end, double bpm, float semis);
+    void installProcessed (int slot, uint64_t loopId, const std::vector<int>& madeFor, int madeForEnd,
+                           SamplePtr processed, std::vector<int> starts, int end, double bpm, float semis);
 
     // Drops buffers nothing else refers to any more, so they are never freed on the audio thread.
     // Call from the message thread now and then.
