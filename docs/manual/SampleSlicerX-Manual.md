@@ -6,7 +6,7 @@
 
 **User Manual**
 
-Version 1.13.3 · December 2026
+Version 1.14.0 · December 2026
 
 Loop slicer and pattern sampler · VST3 and Standalone · Windows
 
@@ -56,7 +56,7 @@ Sequence hits play dry. A cell with BUS 1 or BUS 2 on also sends a copy to that 
 
 You need Windows 10 or 11 (64-bit) and either a VST3 host or the Standalone app. There is no macOS or Linux version.
 
-1. Unzip `SampleSlicerX-v1.13.3-Windows-VST3.zip`.
+1. Unzip `SampleSlicerX-v1.14.0-Windows-VST3.zip`.
 2. Copy the folder `SampleSlicerX.vst3` into `C:\Program Files\Common Files\VST3`.
 3. Start your DAW and rescan plugins if needed. SampleSlicerX loads as an instrument.
 

@@ -1,5 +1,9 @@
 # Status
 
+## 1.14.0 (2026-12-23)
+
+Windows 1.14.0 passed all seven Release tests including offline MCP, all six Debug tests with no JUCE assertion or leak report, and pluginval strictness 10. DAW listening remains unverified.
+
 ## Verification (2026-12-07, v1.13.0)
 
 | Check | Result |

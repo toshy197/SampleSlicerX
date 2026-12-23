@@ -1,5 +1,9 @@
 # Decisions
 
+## 1.14.0 (2026-12-23)
+
+Keep both the optional offline frame limit from PR #1 and the audio validation from 1.13.5. CoreTest covers the exact limit, oversized input and non-finite samples. Offline MCP remains opt-in.
+
 Choices that the specification and the design file do not settle. They may differ from what you expect.
 
 ## Sound and behaviour
